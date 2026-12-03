@@ -1,0 +1,7 @@
+{
+  "clientId": "paste-your-twitch-client-id-here",
+  "title": "Will the streamer win this game?",
+  "windowSeconds": 300,
+  "crashTimeoutSecs": 90,
+  "queues": { "soloDuo": true, "flex": true, "normals": true, "aram": false, "customs": false }
+}
