@@ -11,6 +11,7 @@
 #           auto-predictions-portable.txt   (lets that copy update itself)
 #   checksums.txt       sha256sum format
 #   checksums.txt.sig   raw 64-byte Ed25519 signature over checksums.txt
+#   auto-predictions-v<version>.cdx.json   CycloneDX SBOM of the app's crates
 #
 # The signing key is the UPDATE_SIGNING_KEY secret (an Ed25519 PEM). Its
 # public half is native/assets/update-public-key.hex, built into the app.
@@ -35,7 +36,10 @@ jobs:
       # Public by nature: every copy of the app carries it.
       TWITCH_CLIENT_ID: pqqhyummlq4j1m9hc8sd0fj3gpmpgh
     steps:
-      - uses: actions/checkout@v4
+      # Pinned to commit SHAs: a moved tag can't change what signs releases.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Read the version
         run: |
@@ -50,10 +54,20 @@ jobs:
       - name: Install Rust
         run: rustup update stable && rustup default stable
 
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-audit@0.23.0,cargo-cyclonedx@0.5.10
+          fallback: none
+
       - name: Test
         run: |
           (cd core && cargo test --locked)
           (cd native && cargo test --locked)
+
+      - name: Audit dependencies
+        run: |
+          (cd core && cargo audit)
+          (cd native && cargo audit)
 
       - name: Build
         working-directory: native
@@ -76,6 +90,15 @@ jobs:
           tar -a -c -f "$NAME.zip" "$NAME"
           sha256sum "$NAME.zip" > checksums.txt
           cat checksums.txt
+
+      # Every crate built into the exe, for anyone checking a release against
+      # new advisories (TCASVS V6).
+      - name: SBOM
+        run: |
+          (cd native && cargo cyclonedx --format json --spec-version 1.5 --target "$TARGET")
+          sbom=$(ls native/*.cdx.json | head -1)
+          test -n "$sbom"
+          cp "$sbom" "dist/auto-predictions-v$VERSION.cdx.json"
 
       - name: Sign
         env:
@@ -106,5 +129,6 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             "dist/$NAME.zip" dist/checksums.txt dist/checksums.txt.sig \
+            "dist/auto-predictions-v$VERSION.cdx.json" \
             --title "Auto Predictions for League $VERSION" \
             --generate-notes

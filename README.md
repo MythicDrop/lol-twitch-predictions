@@ -37,7 +37,7 @@ The app shows the live bet like a stock price: one big number (Win's share of th
 - **Refund a prediction:** press and hold **Hold to refund** for about a second. Everyone gets their points back. (Holding prevents accidental refunds mid-game.)
 - **Next game:** pick what chat bets on: Win or lose, **Kills** (N or more) or **Deaths** (N or more). Kills and deaths are read from League's end-of-game screen, and nothing is read while you play. If they can't be read, everyone gets their points back.
 - **Pause:** click **Pause** on the main screen and no predictions open until you click **Resume**. A prediction that's already open still pays out.
-- **Settings** (top right): the question viewers see, the two answers for a Win or lose bet (Win and Lose unless you change them, up to 25 characters), how long betting stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (opens minimized when you sign in) and **Get updates automatically**.
+- **Settings** (top right): the question viewers see, the two answers for a Win or lose bet (Win and Lose unless you change them, up to 25 characters), how long betting stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (opens minimized when you sign in), **Get updates automatically** and **Remove all my data**.
 - **Updates:** once a day the app checks for a new version and downloads it in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. If the new version doesn't start, the app puts the old one back.
 - **Already running your own prediction?** The app leaves that game alone and picks up again next game.
 
@@ -62,7 +62,7 @@ Bot games, TFT and Arena never get a prediction.
 
 ## Privacy
 
-Everything stays on your PC. The app talks to three places: the League client on your own computer (`127.0.0.1`), Twitch's API, and, once a day unless you turn updates off, this project's GitHub releases. Your Twitch sign-in is stored in `%APPDATA%\io.github.mythicdrop.autopredictions\twitch-token.json` and only has one permission: managing predictions on your channel. **Disconnect Twitch** in Settings deletes it.
+Everything stays on your PC. The app talks to three places: the League client on your own computer (`127.0.0.1`), Twitch's API, and, once a day unless you turn updates off, this project's GitHub releases. Your Twitch sign-in is stored encrypted (Windows DPAPI: only your Windows account on this PC can read it) in `%APPDATA%\io.github.mythicdrop.autopredictions\twitch-token.dat` and only has one permission: managing predictions on your channel. **Disconnect Twitch** in Settings deletes it. **Remove all my data** also turns off Start with Windows and deletes the whole folder. How the app is secured: [docs/threat-model.md](docs/threat-model.md) and [docs/security-checklist.md](docs/security-checklist.md).
 
 ---
 

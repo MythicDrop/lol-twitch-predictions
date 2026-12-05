@@ -36,6 +36,7 @@ pub struct App {
     draft: AppSettings,
     title_edit: String,
     disconnect_armed: bool,
+    remove_armed: bool,
     /// The last kills and deaths counts picked, so switching back keeps them.
     last_n: (u8, u8),
     ticker: Ticker,
@@ -79,6 +80,16 @@ impl Start {
     }
 }
 
+/// After Remove all my data: undo what lives outside the data folder too
+/// (the login start, a downloaded update), then close.
+fn exit_removed(updates: &crate::update::Updates) -> ! {
+    if let Err(e) = autostart().set(None) {
+        eprintln!("[app] could not turn off Start with Windows: {e}");
+    }
+    updates.discard();
+    std::process::exit(0);
+}
+
 fn autostart() -> fastframe_autostart::Autostart {
     fastframe_autostart::Autostart::new(core_bot::app::APP_ID, "Auto Predictions for League")
 }
@@ -92,6 +103,7 @@ impl App {
             draft: AppSettings::default(),
             title_edit: String::new(),
             disconnect_armed: false,
+            remove_armed: false,
             last_n: BET_DEFAULT_N,
             ticker: Ticker::default(),
             sample: Ticker::default(),
@@ -120,14 +132,16 @@ impl App {
         }
         match self.bridge.snapshot() {
             Some(s) => {
+                if s.removed {
+                    exit_removed(&self.bridge.updates);
+                }
                 self.bridge.updates.set_enabled(s.settings.auto_update);
-                if let Some(n) = &s.notice {
-                    if n.id != self.notice_id {
+                if let Some(n) = &s.notice
+                    && n.id != self.notice_id {
                         self.notice_id = n.id;
                         let t = ctx.input(|i| i.time);
                         self.toast = Some((n.text.clone(), t + TOAST_SECS));
                     }
-                }
                 self.snap = Some(s);
             }
             None => {
@@ -182,6 +196,7 @@ impl App {
             Bet::Win => {}
         }
         self.disconnect_armed = false;
+        self.remove_armed = false;
         self.page = page;
     }
 
@@ -556,15 +571,14 @@ impl App {
         let painter = ui.painter().clone();
         painter.text(pos2(row.left() + 36.0, row.top() + 14.0), Align2::LEFT_CENTER, &st.title, bold(L), TEXT);
         painter.text(pos2(row.left() + 36.0, row.top() + 42.0), Align2::LEFT_CENTER, &st.sub, body(M), DIM);
-        if st.countdown {
-            if let Some(closes) = p.closes_at {
+        if st.countdown
+            && let Some(closes) = p.closes_at {
                 let left = ((closes as f64 / 1000.0) - now()).max(0.0).ceil() as u64;
                 let txt = format!("{}:{:02}", left / 60, left % 60);
                 painter.text(pos2(row.right(), row.top() + 14.0), Align2::RIGHT_CENTER, txt, bold(L), TEXT);
                 painter.text(pos2(row.right(), row.top() + 42.0), Align2::RIGHT_CENTER, "left to bet", body(M), FAINT);
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
             }
-        }
         if st.action && pill_in(ui, row, "reconnect", "Reconnect", Kind::Primary).clicked() {
             self.bridge.send(Action::StartTwitchLogin);
         }
@@ -586,8 +600,8 @@ impl App {
         });
         self.update_row(ui, st.bet);
 
-        if st.bet {
-            if let Some(m) = ticker::model(p) {
+        if st.bet
+            && let Some(m) = ticker::model(p) {
                 ui.add_space(24.0);
                 rule_here(ui);
                 ui.add_space(24.0);
@@ -597,7 +611,6 @@ impl App {
                 }
                 self.ticker.show(ui, &m, 120.0, GUTTER, false);
             }
-        }
         if st.refund {
             ui.add_space(16.0);
             self.hold_to_refund(ui);
@@ -812,6 +825,28 @@ impl App {
         } else {
             para(ui, "Not connected", DIM);
         }
+
+        ui.add_space(24.0);
+        rule_here(ui);
+        ui.add_space(24.0);
+        label_strong(ui, "Your data");
+        ui.add_space(8.0);
+        // Chat's points are on the line while a prediction is open.
+        let live = status(snap).refund;
+        let note = if live {
+            "Refund or finish this prediction first."
+        } else {
+            "Signs out of Twitch, turns off Start with Windows and deletes your settings and history from this PC. Then the app closes."
+        };
+        para(ui, note, FAINT);
+        ui.add_space(16.0);
+        let text = if self.remove_armed { "Click again to remove everything" } else { "Remove all my data" };
+        if pill(ui, text, None, Kind::Quiet, !live, true).clicked() {
+            if self.remove_armed {
+                self.bridge.send(Action::RemoveAllData);
+            }
+            self.remove_armed = !self.remove_armed;
+        }
     }
 
     fn bet_page(&mut self, ui: &mut Ui) {
@@ -822,8 +857,8 @@ impl App {
             Bet::Kills { .. } => 1,
             Bet::Deaths { .. } => 2,
         };
-        if let Some(i) = segments(ui, "kind", &["Win", "Kills", "Deaths"], Some(sel)) {
-            if i != sel {
+        if let Some(i) = segments(ui, "kind", &["Win", "Kills", "Deaths"], Some(sel))
+            && i != sel {
                 self.draft.bet = match i {
                     0 => Bet::Win,
                     1 => Bet::Kills { n: self.last_n.0 },
@@ -831,7 +866,6 @@ impl App {
                 };
                 self.save();
             }
-        }
 
         if let Bet::Kills { n } | Bet::Deaths { n } = self.draft.bet {
             ui.add_space(24.0);

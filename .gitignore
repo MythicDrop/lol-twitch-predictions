@@ -5,3 +5,6 @@ target/
 twitch-token.json
 state.json
 settings.json
+
+# CycloneDX SBOMs (built in CI for releases)
+*.cdx.json

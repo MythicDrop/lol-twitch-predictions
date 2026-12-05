@@ -391,6 +391,7 @@ dependencies = [
  "fastframe-update",
  "reqwest",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -402,6 +403,7 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

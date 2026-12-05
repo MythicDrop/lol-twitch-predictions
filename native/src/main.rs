@@ -79,6 +79,7 @@ impl Bridge {
 }
 
 fn main() -> eframe::Result {
+    load_dlls_from_system32_only();
     // First of all: this process may be fastframe's update helper, which
     // installs and exits here. Otherwise the update flags come out.
     let launch = fastframe_update::intercept(&update::UPDATES);
@@ -165,7 +166,6 @@ fn main() -> eframe::Result {
         },
         || {
             let bridge = bridge.clone();
-            let text = text.clone();
             let start = screens::Start::take(&launch_state);
             Box::new(move |cc| {
                 egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -182,6 +182,22 @@ fn main() -> eframe::Result {
         },
     )
 }
+
+/// DLLs loaded by name at runtime (OpenGL, theming, ...) come only from
+/// System32, never from the folder the exe was unzipped to: a DLL planted in
+/// Downloads can't ride along. Imports at load time are covered by
+/// /DEPENDENTLOADFLAG in .cargo/config.toml.
+/// https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-setdefaultdlldirectories
+#[cfg(windows)]
+fn load_dlls_from_system32_only() {
+    use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    // SAFETY: takes a flag and changes this process's DLL search path only.
+    // A failure leaves Windows' default search order.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
+#[cfg(not(windows))]
+fn load_dlls_from_system32_only() {}
 
 fn install<I: fastframe_icons::IconSet>(ctx: &egui::Context) {
     fastframe_icons::install::<I>(ctx);

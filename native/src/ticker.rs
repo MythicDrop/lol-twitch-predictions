@@ -7,6 +7,7 @@
 //!   vertical scale that holds while the values fit;
 //! - hover the chart to read earlier values;
 //! - one row per choice.
+//!
 //! Motion only runs while data changes; otherwise nothing is redrawn.
 
 use crate::theme::{self, bold, body, CHART_LOSE, CHART_WIN, DIM, FAINT, TEXT};

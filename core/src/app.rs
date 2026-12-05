@@ -66,6 +66,8 @@ pub struct Snapshot {
     pub settings: AppSettings,
     pub history: Vec<HistoryEntry>,
     pub notice: Option<Notice>,
+    /// Everything was deleted; the window exits.
+    pub removed: bool,
 }
 
 pub struct Core {
@@ -75,6 +77,8 @@ pub struct Core {
     /// Bumped to cancel an in-flight sign-in.
     login_gen: u64,
     pub notice: Option<Notice>,
+    /// Set once the data folder is gone, so the window can exit.
+    removed: bool,
 }
 
 impl Core {
@@ -88,6 +92,7 @@ impl Core {
             login: None,
             login_gen: 0,
             notice: None,
+            removed: false,
         };
         if let (Some(client_id), Some(tokens)) = (core.client_id(), TokenStore::load(core.token_file())) {
             core.bot.twitch = Some(Helix::new(twitch::http(), client_id, tokens));
@@ -104,7 +109,21 @@ impl Core {
     }
 
     fn token_file(&self) -> PathBuf {
-        self.dir.join("twitch-token.json")
+        self.dir.join("twitch-token.dat")
+    }
+
+    /// Drops the Twitch connection and returns the request that asks Twitch
+    /// to forget the token too (best effort).
+    fn sign_out(&mut self) -> Option<impl std::future::Future<Output = ()> + Send + 'static> {
+        let (h, client_id) = (self.bot.twitch.take()?, self.client_id()?);
+        let token = h.tokens.record.access_token.clone();
+        Some(async move {
+            let _ = twitch::http()
+                .post("https://id.twitch.tv/oauth2/revoke")
+                .form(&[("client_id", client_id.as_str()), ("token", token.as_str())])
+                .send()
+                .await;
+        })
     }
 
     fn save_settings(&self) {
@@ -131,6 +150,7 @@ impl Core {
             settings: self.bot.settings.clone(),
             history: self.bot.data.history.clone(),
             notice: self.notice.clone(),
+            removed: self.removed,
         }
     }
 }
@@ -146,6 +166,9 @@ pub enum Action {
     Refund,
     SaveSettings(AppSettings),
     DisconnectTwitch,
+    /// Sign out of Twitch, then delete the data folder (TCASVS V3.3.5).
+    /// Refused while a prediction is live, so chat's points are never stuck.
+    RemoveAllData,
 }
 
 pub async fn perform(shared: &Shared, changed: &Changed, action: Action) {
@@ -185,21 +208,32 @@ pub async fn perform(shared: &Shared, changed: &Changed, action: Action) {
         }
         Action::DisconnectTwitch => {
             let mut c = shared.lock().await;
-            if let (Some(h), Some(client_id)) = (c.bot.twitch.take(), c.client_id()) {
-                // Best effort: tell Twitch to forget the token too.
-                let token = h.tokens.record.access_token.clone();
-                tokio::spawn(async move {
-                    let _ = twitch::http()
-                        .post("https://id.twitch.tv/oauth2/revoke")
-                        .form(&[("client_id", client_id.as_str()), ("token", token.as_str())])
-                        .send()
-                        .await;
-                });
+            if let Some(revoke) = c.sign_out() {
+                tokio::spawn(revoke);
             }
             let _ = std::fs::remove_file(c.token_file());
+            let _ = std::fs::remove_file(c.dir.join(twitch::LEGACY_TOKEN_FILE));
             c.bot.auth_failed = false;
             c.bot.settings.onboarded = false;
             c.save_settings();
+        }
+        Action::RemoveAllData => {
+            let mut c = shared.lock().await;
+            if c.bot.data.open.is_some() {
+                c.notify("Refund or finish this prediction first.");
+            } else {
+                c.login_gen += 1;
+                c.login = None;
+                // Waited for here, since the app exits right after.
+                if let Some(revoke) = c.sign_out() {
+                    revoke.await;
+                }
+                match std::fs::remove_dir_all(&c.dir) {
+                    Ok(()) => c.removed = true,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => c.removed = true,
+                    Err(e) => c.notify(format!("Couldn't delete your data. {e}")),
+                }
+            }
         }
     }
     changed();
@@ -321,3 +355,23 @@ pub fn yield_to_the_game() {
 }
 #[cfg(not(windows))]
 pub fn yield_to_the_game() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn remove_all_data_deletes_the_folder() {
+        let dir = std::env::temp_dir().join(format!("ap-remove-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), "{}").unwrap();
+        std::fs::write(dir.join("twitch-token.dat"), b"sealed").unwrap();
+        let shared: Shared = Arc::new(Mutex::new(Core::load(dir.clone())));
+        let changed: Changed = Arc::new(|| {});
+
+        perform(&shared, &changed, Action::RemoveAllData).await;
+
+        assert!(!dir.exists(), "data folder still there");
+        assert!(shared.lock().await.snapshot().removed);
+    }
+}

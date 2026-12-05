@@ -1,7 +1,7 @@
 //! Files in the app's data folder (%APPDATA%\<identifier> on Windows):
 //!   settings.json      — what the streamer picked in Settings
 //!   state.json         — the open prediction, queued Twitch calls, recent games
-//!   twitch-token.json  — the Twitch sign-in (never leaves this computer)
+//!   twitch-token.dat   — the Twitch sign-in, encrypted with DPAPI (never leaves this computer)
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::Path;

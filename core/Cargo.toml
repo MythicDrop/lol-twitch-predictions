@@ -18,3 +18,7 @@ tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
 # Reads the LeagueClientUx.exe command line for the local API port + password.
 sysinfo = "0.33"
+
+[target.'cfg(windows)'.dependencies]
+# DPAPI for the Twitch sign-in at rest (src/secret.rs). Same version fastframe uses.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

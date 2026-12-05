@@ -70,6 +70,14 @@ impl Updates {
         }
     }
 
+    /// Deletes a downloaded update that will never be installed.
+    pub fn discard(&self) {
+        if let Ok(mut s) = self.state.lock()
+            && let State::Ready(p) = std::mem::take(&mut *s) {
+                p.discard();
+            }
+    }
+
     /// Hands the download to fastframe's helper, which waits for this process
     /// to exit, installs, relaunches and rolls back if the new version fails
     /// to start. The caller exits right after `Ok`.

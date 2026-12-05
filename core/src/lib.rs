@@ -6,6 +6,7 @@
 pub mod bot;
 pub mod lcu;
 pub mod prediction;
+pub mod secret;
 pub mod store;
 pub mod twitch;
 pub mod app;

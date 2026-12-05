@@ -1,0 +1,14 @@
+# Hardening for the Windows build (docs/security-checklist.md).
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+  # The C runtime goes inside the exe: no VCRUNTIME140.dll for Windows to
+  # look for next to it (DLL planting), and no Visual C++ Redistributable
+  # needed. https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes
+  "-C", "target-feature=+crt-static",
+  # The DLLs the exe imports load from System32 only, never from the folder
+  # the exe sits in (LOAD_LIBRARY_SEARCH_SYSTEM32, Windows 10 1607+).
+  # https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag
+  "-C", "link-arg=/DEPENDENTLOADFLAG:0x800",
+  # Control Flow Guard. https://doc.rust-lang.org/rustc/codegen-options/index.html#control-flow-guard
+  "-C", "control-flow-guard=yes",
+]

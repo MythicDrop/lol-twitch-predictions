@@ -92,22 +92,37 @@ impl TokenResponse {
     }
 }
 
-/// The signed-in token, kept on disk. Device-flow refresh tokens are single-use,
-/// so every refresh must be saved before the old one is forgotten.
+/// The signed-in token, kept on disk encrypted with DPAPI (`crate::secret`).
+/// Device-flow refresh tokens are single-use, so every refresh must be saved
+/// before the old one is forgotten.
 pub struct TokenStore {
     pub file: PathBuf,
     pub record: TokenRecord,
 }
 
+/// Where versions before 0.3.1 kept the token, in plain JSON.
+pub const LEGACY_TOKEN_FILE: &str = "twitch-token.json";
+
 impl TokenStore {
     pub fn load(file: PathBuf) -> Option<Self> {
-        let raw = std::fs::read_to_string(&file).ok()?;
-        let record = serde_json::from_str(&raw).ok()?;
-        Some(Self { file, record })
+        if let Ok(sealed) = std::fs::read(&file) {
+            let plain = crate::secret::unprotect(&sealed).ok()?;
+            let record = serde_json::from_slice(&plain).ok()?;
+            return Some(Self { file, record });
+        }
+        // An older version's plain file: encrypt it, then delete the plain copy.
+        let legacy = file.with_file_name(LEGACY_TOKEN_FILE);
+        let record = serde_json::from_str(&std::fs::read_to_string(&legacy).ok()?).ok()?;
+        let store = Self { file, record };
+        if store.save().is_ok() {
+            let _ = std::fs::remove_file(&legacy);
+        }
+        Some(store)
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        crate::store::write_atomic(&self.file, &serde_json::to_vec_pretty(&self.record)?)
+        let sealed = crate::secret::protect(&serde_json::to_vec(&self.record)?)?;
+        crate::store::write_atomic(&self.file, &sealed)
     }
 }
 
@@ -397,5 +412,25 @@ mod tests {
         let d: DeviceStart = serde_json::from_value(v).unwrap();
         assert_eq!(d.user_code, "ABCDEFGH");
         assert_eq!(d.interval, 5);
+    }
+
+    #[test]
+    fn an_old_plain_token_file_is_encrypted_and_removed() {
+        let dir = std::env::temp_dir().join(format!("ap-token-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join(LEGACY_TOKEN_FILE);
+        std::fs::write(&legacy, r#"{"access_token":"plainA1","refresh_token":"plainR1","expires_at":1}"#).unwrap();
+        let file = dir.join("twitch-token.dat");
+
+        let store = TokenStore::load(file.clone()).unwrap();
+        assert_eq!(store.record.access_token, "plainA1");
+        assert!(!legacy.exists(), "the plain copy is deleted");
+        let sealed = std::fs::read(&file).unwrap();
+        #[cfg(windows)]
+        assert!(!sealed.windows(7).any(|w| w == b"plainR1"), "refresh token readable on disk");
+
+        // And it loads back from the encrypted file alone.
+        assert_eq!(TokenStore::load(file).unwrap().record.refresh_token, "plainR1");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
