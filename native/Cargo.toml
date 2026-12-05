@@ -2,7 +2,7 @@
 name = "auto-predictions"
 version = "0.4.0"
 description = "Automatic Twitch Channel Points predictions for League of Legends streams"
-license = "MIT"
+license-file = "../LICENSE"
 edition = "2024"
 rust-version = "1.98"
 publish = false

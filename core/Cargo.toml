@@ -2,7 +2,7 @@
 name = "auto-predictions-core"
 version = "0.2.0"
 description = "The bot behind Mythic Guess: League client polling, the prediction state machine, Twitch calls and saved state. No UI."
-license = "MIT"
+license-file = "../LICENSE"
 edition = "2021"
 publish = false
 

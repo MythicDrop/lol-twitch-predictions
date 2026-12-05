@@ -32,7 +32,7 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 - **A stream overlay.** A live meter of how chat is voting, see-through around the edges, ready for OBS.
 - **Your colours and icons.** Pick a palette, or swap any icon for an emoji.
 - **Stays out of the way.** It runs at low priority so League always comes first, idles at about half a percent of one CPU core, and lives in the notification area by the clock.
-- **Free and open source.** No account, no server, no ads.
+- **Free, with the source code public.** No account, no server, no ads.
 
 > Predictions use Twitch **Channel Points**, which can't be bought or cashed out. No real money is involved, and the app never touches any.
 
@@ -121,7 +121,11 @@ Yes. Twitch only gives Channel Points and predictions to Affiliates and Partners
 
 ### Does it cost anything?
 
-No. It's free and open source (MIT). If you'd like to support it, there's [Ko-fi](https://ko-fi.com/mythicgodx).
+No. It's free, and the source code is public. If you'd like to support it, there's [Ko-fi](https://ko-fi.com/mythicgodx).
+
+### Can I use it on a monetized stream?
+
+Yes. Use it on any stream, including one that makes money. What the license doesn't allow is selling the app, or offering a copy or clone of it (paid or free) as a competing product. See [License](#license).
 
 ### Does it lower my FPS?
 
@@ -232,4 +236,6 @@ Not affiliated with or endorsed by Twitch. The League client API is unofficial a
 
 ## License
 
-MIT. Emoji from [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0); icons from [Lucide](https://lucide.dev) (ISC). See `native/THIRD-PARTY-NOTICES.md`.
+[PolyForm Shield 1.0.0](LICENSE): use it for anything, including on monetized streams, and change it, but don't sell it or offer it (or anything based on it) as a competing product, paid or free. Versions 0.4.0 and earlier were released under MIT.
+
+Emoji from [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0); icons from [Lucide](https://lucide.dev) (ISC). See `native/THIRD-PARTY-NOTICES.md`.
