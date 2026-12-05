@@ -544,9 +544,16 @@ fn status(snap: &Snapshot) -> Status {
     }
 }
 
+/// The result's second line. Twitch's totals can be missing (a failed
+/// read), which is different from zero people picking the winning side.
 fn paid_line(outcomes: Option<&[OutcomeTotal]>, side: &str) -> String {
-    let n = outcomes.and_then(|o| o.iter().find(|o| o.title.eq_ignore_ascii_case(side))).map_or(0, |o| o.users);
-    if n > 0 { format!("Paid {} who picked {side}", plural(n, "viewer", "viewers")) } else { format!("Paid everyone who picked {side}") }
+    let Some(o) = outcomes.and_then(|o| o.iter().find(|o| o.title.eq_ignore_ascii_case(side))) else {
+        return format!("Paid everyone who picked {side}");
+    };
+    match o.users {
+        0 => format!("Nobody picked {side}"),
+        n => format!("Paid {} who picked {side}", plural(n, "viewer", "viewers")),
+    }
 }
 
 fn plural(n: u64, one: &str, many: &str) -> String {
@@ -1222,4 +1229,25 @@ fn stepper(ui: &mut Ui, n: u8, unit: &str) -> Option<u8> {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     ui.painter().text(r.center(), Align2::CENTER_CENTER, unit, body(M), FAINT);
     next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn totals(win: u64, lose: u64) -> Vec<OutcomeTotal> {
+        vec![
+            OutcomeTotal { title: "Win".into(), users: win, points: win * 100 },
+            OutcomeTotal { title: "Lose".into(), users: lose, points: lose * 100 },
+        ]
+    }
+
+    #[test]
+    fn the_result_line_never_claims_a_payout_nobody_got() {
+        assert_eq!(paid_line(Some(&totals(0, 7)), "Win"), "Nobody picked Win");
+        assert_eq!(paid_line(Some(&totals(3, 0)), "Win"), "Paid 3 viewers who picked Win");
+        assert_eq!(paid_line(Some(&totals(1, 0)), "Win"), "Paid 1 viewer who picked Win");
+        // Totals never arrived: say nothing we can't back up with a count.
+        assert_eq!(paid_line(None, "Lose"), "Paid everyone who picked Lose");
+    }
 }
