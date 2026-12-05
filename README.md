@@ -3,7 +3,7 @@
 **Automatic Twitch predictions for League of Legends.** Your chat bets Channel Points on every game you play, and you never touch the Predictions menu again.
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="Mythic Guess during a live prediction: a half dial split 62% Win and 38% Lose, 41 and 23 votes, 1:24 left, 29,650 points in play" width="360">
+  <img src="docs/screenshot.png" alt="The Mythic Guess overlay during a live prediction, in the Navy palette: Will I win? above a half dial at 70% Win, 26 and 18 votes, 1:09 left, 36,220 points in play" width="360">
 </p>
 
 <p align="center">
@@ -74,7 +74,7 @@ Don't minimize the overlay window while OBS captures it. When no prediction is c
 - **Recent games.** The main screen lists the last week of games, grouped by stream, with how each went and how many points chat put in.
 - **Close the window.** The app keeps running in the notification area (the 🔮 by the clock). Click the crystal ball to bring the window back, or right-click it and choose **Quit**.
 - **Settings** (⚙️, top right):
-  - **Colors**: Neutral, Pastel, Midnight, Forest, Royal, Ember, or Custom, where you pick the card's colour and each side's.
+  - **Colors**: Neutral, Pastel, Bubblegum, Monochrome, Redline, Navy, or Custom, where you pick the card's colour and each side's.
   - **Icons**: click a box, press **Win + .** and pick any emoji.
   - **Question and answers**: the question viewers see, the answer names (up to 25 characters), and how long voting stays open.
   - **Games**: which queues get predictions. ARAM and custom games are off by default. Bot games, TFT and Arena never get one.
@@ -195,7 +195,7 @@ core/src/           the bot, with no window (crate auto-predictions-core)
 native/src/         the window (crate auto-predictions)
   main.rs           starts the bot on its own thread and opens the window
   screens.rs        setup, sign-in code, main screen, Settings, Next game, overlay
-  board.rs          the meter card: the dial, the badge, the pot and the vote tags
+  board.rs          the meter card: the question, the dial and its share, the pot and the vote tags
   emoji.rs          Twemoji pictures, Windows emoji defaults, and the icons you pick
   theme.rs          the palettes (built-in, or one card colour and two sides), type (Bahnschrift, read from Windows)
   tray.rs           the notification-area icon and Windows notifications

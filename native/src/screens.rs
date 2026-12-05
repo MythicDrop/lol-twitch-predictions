@@ -760,6 +760,8 @@ fn board_of(snap: &Snapshot) -> Board {
     };
     let idle = phase == Phase::Idle;
     Board {
+        // Idle: the question the next prediction will ask.
+        title: if idle { Some(snap.settings.bet.title(&snap.settings.title)) } else { p.title.clone() },
         kind,
         n,
         sides: if idle { None } else { board::sides(p) },
@@ -1155,10 +1157,10 @@ impl App {
         let palette = match d.colors.palette {
             Palette::Neutral => "Neutral",
             Palette::Pastel => "Pastel",
-            Palette::Midnight => "Midnight",
-            Palette::Forest => "Forest",
-            Palette::Royal => "Royal",
-            Palette::Ember => "Ember",
+            Palette::Bubblegum => "Bubblegum",
+            Palette::Monochrome => "Monochrome",
+            Palette::Redline => "Redline",
+            Palette::Navy => "Navy",
             Palette::Custom => "Custom",
         };
         let mut icons = d.icons.clone();
@@ -1396,10 +1398,10 @@ impl App {
         const PALETTES: [(Palette, &str); 6] = [
             (Palette::Neutral, "Neutral"),
             (Palette::Pastel, "Pastel"),
-            (Palette::Midnight, "Midnight"),
-            (Palette::Forest, "Forest"),
-            (Palette::Royal, "Royal"),
-            (Palette::Ember, "Ember"),
+            (Palette::Bubblegum, "Bubblegum"),
+            (Palette::Monochrome, "Monochrome"),
+            (Palette::Redline, "Redline"),
+            (Palette::Navy, "Navy"),
         ];
         let gap = 8.0;
         let w = (ui.available_width() - 2.0 * gap) / 3.0;
@@ -1417,7 +1419,7 @@ impl App {
                     p.rect_filled(cell, round, if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
                     p.rect_stroke(cell, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { TEXT } else { look.pill_rim }), egui::StrokeKind::Inside);
                     half_dial(p, pos2(cell.center().x, cell.top() + 46.0), 24.0, [each.sides[0].fill, each.sides[1].fill]);
-                    theme::text(p, pos2(cell.center().x, cell.top() + 70.0), Align2::CENTER_CENTER, name, bold(15.0), TEXT);
+                    theme::text(p, pos2(cell.center().x, cell.top() + 70.0), Align2::CENTER_CENTER, name, bold(15.0), each.text);
                     if resp.hovered() && !on {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
@@ -1784,6 +1786,7 @@ impl Demo {
 
     fn board(&self) -> Board {
         Board {
+            title: Some("Will I win?".into()),
             kind: board::Kind::Win,
             n: None,
             phase: Phase::Open { secs_left: self.secs_left },

@@ -120,19 +120,22 @@ impl Bet {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum Palette {
-    /// Graphite, blue for the first side and red for the second.
+    /// Graphite, blue for the first side and red for the second. Settings
+    /// saved with a palette since removed (Midnight, Forest, Royal, Ember)
+    /// open in Neutral.
     #[default]
+    #[serde(alias = "midnight", alias = "forest", alias = "royal", alias = "ember")]
     Neutral,
     /// Periwinkle, mint and pink.
     Pastel,
-    /// Deep indigo, sky blue and orange.
-    Midnight,
-    /// Dark jade, amber and plum.
-    Forest,
-    /// Dark purple, lime and pink.
-    Royal,
-    /// Dark brown, amber and ruby.
-    Ember,
+    /// Berry pink, sky blue and pink.
+    Bubblegum,
+    /// Charcoal, white and grey.
+    Monochrome,
+    /// Bright red, white and black.
+    Redline,
+    /// Deep blue, orange and pink.
+    Navy,
     /// The card's colour and each side's colour picked by the streamer.
     Custom,
 }
@@ -290,8 +293,13 @@ mod tests {
         let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"custom","custom":[[1,2,3],[4,5,6]]}}"#).expect("parses");
         // Saved before the card colour existed: it gets the default card.
         assert_eq!(s.colors, Colors { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]], card: Colors::default().card });
+        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"monochrome","card":[9,8,7]}}"#).expect("parses");
+        assert_eq!((s.colors.palette, s.colors.card), (Palette::Monochrome, [9, 8, 7]));
+        // A palette that was removed opens in Neutral and keeps the rest.
         let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"ember","card":[9,8,7]}}"#).expect("parses");
-        assert_eq!((s.colors.palette, s.colors.card), (Palette::Ember, [9, 8, 7]));
+        assert_eq!((s.colors.palette, s.colors.card), (Palette::Neutral, [9, 8, 7]));
+        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"navy"}}"#).expect("parses");
+        assert_eq!(s.colors.palette, Palette::Navy);
     }
 
     #[test]

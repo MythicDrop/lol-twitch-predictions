@@ -1,6 +1,6 @@
 //! The look: one card with a meter on a plain stage, in a palette picked in
-//! Settings (Neutral graphite by default, Pastel, four more built on one
-//! card colour each, or Custom with the card and side colours picked).
+//! Settings (Neutral graphite by default, Pastel, four built on one card colour
+//! each, or Custom with the card and side colours picked).
 //! Bahnschrift for words and condensed Bahnschrift for numbers.
 
 use egui::epaint::text::{FontTweak, VariationCoords};
@@ -36,7 +36,9 @@ impl Hue {
     /// A side from one picked colour: its words lighter, its chip's words dark.
     pub fn of(rgb: [u8; 3]) -> Self {
         let fill = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-        Self { fill, ink: lerp_color(fill, Color32::WHITE, 0.45), on: lerp_color(fill, Color32::BLACK, 0.82) }
+        // A chip's words: deep in its own colour, or pale on a dark fill.
+        let on = if ink_on(fill) == TEXT { lerp_color(fill, Color32::WHITE, 0.85) } else { lerp_color(fill, Color32::BLACK, 0.82) };
+        Self { fill, ink: lerp_color(fill, Color32::WHITE, 0.45), on }
     }
 }
 
@@ -72,6 +74,8 @@ pub struct Look {
     pub hub: Color32,
     /// The side that isn't lit: its viewers.
     pub trail: Color32,
+    /// Words on the card: white, or near black on a bright card.
+    pub text: Color32,
     pub sides: [Hue; 2],
 }
 
@@ -89,6 +93,7 @@ pub const NEUTRAL: Look = Look {
     sep: rgb(0x1d1e23),
     hub: rgb(0x2d2e35),
     trail: rgb(0x6b6c78),
+    text: TEXT,
     sides: [
         Hue { fill: rgb(0x5496ff), ink: rgb(0xa9c9ff), on: rgb(0x0b1f42) },
         Hue { fill: rgb(0xec5454), ink: rgb(0xf5a8a8), on: rgb(0x420f0f) },
@@ -109,65 +114,82 @@ pub const PASTEL: Look = Look {
     sep: rgb(0x26244a),
     hub: rgb(0x3b3972),
     trail: rgb(0x6c6a9c),
+    text: TEXT,
     sides: [
         Hue { fill: rgb(0x7ef0c0), ink: rgb(0xa8f7d8), on: rgb(0x173d30) },
         Hue { fill: rgb(0xff8fc8), ink: rgb(0xffc2e2), on: rgb(0x4a1533) },
     ],
 };
 
-/// The darkest a card may be lit: white words stay readable on it.
-const CARD_LUMA_MAX: f32 = 0.22;
-
 impl Look {
     pub fn of(c: &core_bot::store::Colors) -> Self {
         use core_bot::store::Palette;
-        // Card colours and sides from Radix Colors' dark scales
-        // (github.com/radix-ui/colors, src/dark.ts): the card is a scale's
-        // step 3, each side a step 9.
-        let built = |card: u32, a: u32, b: u32| {
+        // Colours from Radix Colors' dark scales (github.com/radix-ui/colors,
+        // src/dark.ts). A dark card keeps the window in its own colour, only
+        // a little darker: deep enough that DIM and FAINT words on it read.
+        let hue = |x: u32| Hue::of([(x >> 16) as u8, (x >> 8) as u8, x as u8]);
+        let sweet = |card: u32, a: u32, b: u32| {
             let c = rgb(card);
-            Look::around([c.r(), c.g(), c.b()], [Hue::of([(a >> 16) as u8, (a >> 8) as u8, a as u8]), Hue::of([(b >> 16) as u8, (b >> 8) as u8, b as u8])])
+            let l = Look::around([c.r(), c.g(), c.b()], [hue(a), hue(b)]);
+            if l.text == TEXT { Look { page: [lerp_color(c, Color32::BLACK, 0.15), lerp_color(c, Color32::BLACK, 0.45)], ..l } } else { l }
         };
         match c.palette {
             Palette::Neutral => NEUTRAL,
             Palette::Pastel => PASTEL,
-            // iris 3; sky 9, orange 9
-            Palette::Midnight => built(0x202248, 0x7ce2fe, 0xf76b15),
-            // jade 3; amber 9, plum 9
-            Palette::Forest => built(0x0f2e22, 0xffc53d, 0xab4aba),
-            // purple 3; lime 9, pink 9
-            Palette::Royal => built(0x301c3b, 0xbdee63, 0xd6409f),
-            // orange 3; amber 9, ruby 9
-            Palette::Ember => built(0x331e0b, 0xffc53d, 0xe54666),
+            // pink 3; sky 11, pink 11
+            Palette::Bubblegum => sweet(0x37172f, 0x75c7f0, 0xff8dcc),
+            // gray 3; gray 12, gray 10
+            Palette::Monochrome => sweet(0x222222, 0xeeeeee, 0x7b7b7b),
+            // red 9, black words on it; gray 12, gray 1
+            Palette::Redline => sweet(0xe5484d, 0xeeeeee, 0x111111),
+            // blue 5; orange 11, pink 11 (yellow on blue mixes to olive in the dim wedges)
+            Palette::Navy => sweet(0x004074, 0xffa057, 0xff8dcc),
             Palette::Custom => Look::around(c.card, [Hue::of(c.custom[0]), Hue::of(c.custom[1])]),
         }
     }
 
-    /// A whole look from one card colour: the window darker around it, the
-    /// pills and rings a touch lighter, in the same steps Neutral uses. A
-    /// card too light for white words is darkened until they read.
+    /// A whole look from one card colour. Its words are white or near black,
+    /// whichever stands out more on it, and the dim words lean the same way.
+    /// The window stays dark around a bright card, so its words stay white.
     pub fn around(card: [u8; 3], sides: [Hue; 2]) -> Self {
-        let mut base = Color32::from_rgb(card[0], card[1], card[2]);
-        let luma = (0.2126 * base.r() as f32 + 0.7152 * base.g() as f32 + 0.0722 * base.b() as f32) / 255.0;
-        if luma > CARD_LUMA_MAX {
-            base = lerp_color(base, Color32::BLACK, 1.0 - CARD_LUMA_MAX / luma);
-        }
+        let base = Color32::from_rgb(card[0], card[1], card[2]);
         let dark = |t| lerp_color(base, Color32::BLACK, t);
         let light = |t| lerp_color(base, Color32::WHITE, t);
+        let text = ink_on(base);
+        let bright = text != TEXT;
         Look {
-            page: [dark(0.38), dark(0.62)],
-            card: [base, dark(0.30)],
+            page: if bright { [dark(0.62), dark(0.80)] } else { [dark(0.38), dark(0.62)] },
+            card: [base, dark(if bright { 0.10 } else { 0.30 })],
             ring: light(0.023),
             pill: light(0.046),
-            panel: dark(0.08),
-            dim: light(0.55),
+            panel: if bright { dark(0.55) } else { dark(0.08) },
+            dim: lerp_color(base, text, if bright { 0.80 } else { 0.55 }),
             sep: dark(0.22),
             hub: light(0.037),
-            trail: light(0.30),
+            trail: lerp_color(base, text, if bright { 0.55 } else { 0.30 }),
+            text,
             sides,
             ..NEUTRAL
         }
     }
+}
+
+/// WCAG 2 contrast ratio between two colours (w3.org/TR/WCAG21, "contrast ratio").
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let ch = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// White words, or near-black ones where they stand out more.
+pub fn ink_on(bg: Color32) -> Color32 {
+    if contrast(TEXT, bg) >= contrast(ON_LIGHT, bg) { TEXT } else { ON_LIGHT }
 }
 
 /// TEXT at `alpha`: glass fills and hovers.

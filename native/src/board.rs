@@ -11,11 +11,12 @@
 //! points in play and how many voted for each side.
 //!
 //! The badge's number rolls to new values (600 ms easeOutQuint, rippling
-//! right to left 40 ms apart). Nothing animates while nothing changes.
+//! right to left 40 ms apart), and the needle and the wedges' split glide to
+//! a new share on the same curve. Nothing animates while nothing changes.
 
 use crate::emoji::Slot;
 use core_bot::store::Icons;
-use crate::theme::{self, display, Look, TEXT};
+use crate::theme::{self, display, Look};
 use core_bot::bot::PredictionView;
 use egui::epaint::RectShape;
 use egui::{pos2, vec2, Align2, Color32, ColorImage, CornerRadius, Mesh, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
@@ -49,6 +50,8 @@ pub enum Phase {
 /// Everything the card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Board {
+    /// The question chat is voting on, written across the top.
+    pub title: Option<String>,
     pub kind: Kind,
     /// The bet's N, for kills and deaths.
     pub n: Option<u32>,
@@ -193,20 +196,55 @@ impl Roll {
         self.digits.iter().any(|&(a, b, t0)| a != b && now < t0 + ROLL_SECS)
     }
 
-    /// Draws the number centred on `center`.
+    /// Draws the number centred on `center` by its visual weight: digits at
+    /// `size`, anything else (%, /) smaller and hung from the digits' top,
+    /// and the whole placed so the area-weighted middle of the ink, not the
+    /// box, sits on `center`. Digits roll inside their own ink height, so a
+    /// rolling one never shows above or below the number.
     fn paint(&self, painter: &egui::Painter, center: Pos2, size: f32, color: Color32, now: f64) {
         let font = display(size);
+        let small = display(size * 0.55);
         let digit = painter.layout_no_wrap("0".into(), font.clone(), color);
         let (digit_w, line_h) = (digit.size().x, digit.size().y);
-        let width: f32 = self.text.chars().map(|c| if c.is_ascii_digit() { digit_w } else { painter.layout_no_wrap(c.to_string(), font.clone(), color).size().x }).sum();
-        let top = theme::cap_top(painter, &font, center.y);
-        let mut x = center.x - width / 2.0;
+        // The digits' ink, top to bottom, inside their line.
+        let ink = if digit.mesh_bounds.is_positive() { digit.mesh_bounds } else { Rect::from_min_size(Pos2::ZERO, digit.size()) };
+        // Each glyph: its advance, and its ink box relative to (pen x, digit line top).
+        let glyphs: Vec<(char, f32, Rect)> = self
+            .text
+            .chars()
+            .map(|c| {
+                if c.is_ascii_digit() {
+                    (c, digit_w, Rect::from_min_max(pos2(0.0, ink.min.y), pos2(digit_w, ink.max.y)))
+                } else {
+                    let g = painter.layout_no_wrap(c.to_string(), small.clone(), color);
+                    let b = if g.mesh_bounds.is_positive() { g.mesh_bounds } else { Rect::NOTHING };
+                    // Hung from the digits' top: its own ink top meets theirs.
+                    let dy = ink.min.y - b.min.y;
+                    (c, g.size().x, if b.is_positive() { b.translate(vec2(0.0, dy)) } else { Rect::NOTHING })
+                }
+            })
+            .collect();
+        // Area-weighted middle of the ink.
+        let (mut x, mut sum, mut mx, mut my) = (0.0, 0.0, 0.0, 0.0);
+        for (_, adv, b) in &glyphs {
+            if b.is_positive() {
+                let a = b.area();
+                sum += a;
+                mx += (x + b.center().x) * a;
+                my += b.center().y * a;
+            }
+            x += adv;
+        }
+        let (mx, my) = if sum > 0.0 { (mx / sum, my / sum) } else { (x / 2.0, line_h / 2.0) };
+        let left = center.x - mx;
+        let top = center.y - my;
+        let mut x = left;
         let mut k = 0;
-        for c in self.text.chars() {
-            if let Some(&(a, b, t0)) = c.is_ascii_digit().then(|| self.digits.get(k)).flatten() {
+        for (c, adv, b) in &glyphs {
+            if let Some(&(a, bb, t0)) = c.is_ascii_digit().then(|| self.digits.get(k)).flatten() {
                 k += 1;
-                let v = current(a, b, t0, now);
-                let clip = Rect::from_min_size(pos2(x, top), vec2(digit_w, line_h));
+                let v = current(a, bb, t0, now);
+                let clip = Rect::from_min_max(pos2(x, top + ink.min.y - 1.0), pos2(x + digit_w, top + ink.max.y + 1.0));
                 let p = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
                 let lo = v.floor();
                 for d in [lo, lo + 1.0] {
@@ -218,11 +256,12 @@ impl Roll {
                         p.text(pos2(x, y), Align2::LEFT_TOP, format!("{}", d as u8), font.clone(), color);
                     }
                 }
-                x += digit_w;
-            } else {
-                let r = painter.text(pos2(x, top), Align2::LEFT_TOP, c, font.clone(), color);
-                x += r.width();
+            } else if b.is_positive() {
+                let g = painter.layout_no_wrap(c.to_string(), small.clone(), color);
+                let gb = g.mesh_bounds;
+                painter.galley(pos2(x, top + b.min.y - gb.min.y), g, color);
             }
+            x += adv;
         }
     }
 }
@@ -260,11 +299,13 @@ fn height(b: &Board) -> f32 {
 
 /// The meter: a half dial of WEDGES wedges around (CX, CY), from RI to RO.
 const CX: f32 = 194.0;
-const CY: f32 = 262.0;
-const RO: f32 = 162.0;
-const RI: f32 = 58.0;
+const CY: f32 = 232.0;
+const RO: f32 = 168.0;
+const RI: f32 = 92.0;
+/// The half disc inside the dial, where the leading share is written.
+const HUB: f32 = 84.0;
 /// The row under the dial: the two emblems and the word pill, clear of the hub.
-const ROW_Y: f32 = 324.0;
+const ROW_Y: f32 = 304.0;
 const WEDGES: usize = 10;
 
 /// An annulus sector from angle `a0` to `a1` (radians, counter-clockwise
@@ -305,6 +346,8 @@ fn chip(painter: &egui::Painter, c: Pos2, size: Vec2, fill: Color32, edge: Color
 pub struct Scoreboard {
     /// The badge's number.
     roll: Roll,
+    /// The first side's share the needle shows: from, to, and when it set off.
+    needle: (f32, f32, f64),
     painted: bool,
     texture: Option<([Color32; 2], TextureHandle)>,
 }
@@ -355,7 +398,15 @@ impl Scoreboard {
         // The meter: the first side fills from the left, the second from the right.
         let c = at(CX, CY);
         let pi = std::f32::consts::PI;
-        let first = if grey { 0.5 } else { share(0).unwrap_or(0.5) };
+        let target = if grey { 0.5 } else { share(0).unwrap_or(0.5) };
+        let (from, to, t0) = self.needle;
+        if to != target || !animate {
+            // From wherever it shows now, so a new share mid-glide turns smoothly.
+            let shown = if animate { current(from, to, t0, now) } else { target };
+            self.needle = (shown, target, now);
+        }
+        let (from, to, t0) = self.needle;
+        let first = current(from, to, t0, now);
         let split = pi * (1.0 - first);
         let behind = theme::lerp_color(look.card[0], look.card[1], 0.35);
         fill_sector(&painter, &sector(c, pi, 0.0, (RO + 12.0) * s, (RO + 2.0) * s), behind.blend(look.rim));
@@ -380,18 +431,32 @@ impl Scoreboard {
             painter.add(Shape::closed_line(pts, Stroke::new(3.0 * s, look.sep)));
         }
         if !grey {
-            let tip = pos2(c.x + (RO - 14.0) * s * split.cos(), c.y - (RO - 14.0) * s * split.sin());
+            // Across the wedges only, so it never crosses the number in the hub.
+            let on = |r: f32| pos2(c.x + r * s * split.cos(), c.y - r * s * split.sin());
+            let (root, tip) = (on(RI - 2.0), on(RO - 14.0));
             for (w, color) in [(16.0, look.sep), (9.0, Color32::WHITE)] {
-                painter.line_segment([c, tip], Stroke::new(w * s, color));
+                painter.line_segment([root, tip], Stroke::new(w * s, color));
+                painter.circle_filled(root, w * s / 2.0, color);
                 painter.circle_filled(tip, w * s / 2.0, color);
             }
         }
-        painter.circle_filled(c, 30.0 * s, look.hub);
-        painter.circle_stroke(c, 30.0 * s, Stroke::new(3.0 * s, look.pill_rim));
+        // The question across the top, cut short with an ellipsis if it's long.
+        if let Some(t) = &b.title {
+            let mut job = egui::text::LayoutJob::simple_singleline(t.clone(), display(30.0 * s), look.text);
+            job.wrap = egui::text::TextWrapping { max_width: (NOMINAL.x - 48.0) * s, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            let g = painter.layout_job(job);
+            let font = display(30.0 * s);
+            painter.galley(pos2(c.x - g.size().x / 2.0, theme::cap_top(&painter, &font, at(CX, 30.0).y)), g, look.text);
+        }
+        let hub = sector(c, pi, 0.0, HUB * s, 0.0);
+        fill_sector(&painter, &hub, look.hub);
+        painter.add(Shape::closed_line(hub, Stroke::new(3.0 * s, look.pill_rim)));
         if stat {
             let icon = if b.kind == Kind::Kills { Slot::Kills } else { Slot::Deaths };
-            icon.paint_at(ui, icons, c, 34.0 * s, false);
+            icon.paint_at(ui, icons, at(CX, CY - 62.0), 26.0 * s, false);
         }
+        // The number sits higher in the hub when an icon shares it with nothing above.
+        let mid = at(CX, if stat { CY - 26.0 } else { CY - 36.0 });
 
         // The badge over the dial: who leads and by how much, or the count at the end.
         let stat_final = stat && won.is_some();
@@ -406,51 +471,52 @@ impl Scoreboard {
         };
         if let Some((text, k)) = badge {
             self.roll.set(&text, now, animate);
-            let font = display(30.0 * s);
-            let w = painter.layout_no_wrap(text.clone(), font, TEXT).size().x;
-            let r = chip(&painter, at(CX, 41.0), vec2(w + 40.0 * s, 46.0 * s), hues[k].fill, theme::wash(0.25), s);
-            self.roll.paint(&painter, r.center(), 30.0 * s, hues[k].on, now);
+            // In the leader's colour where it stands out on the hub (3:1, large
+            // text in WCAG), else in the card's words colour.
+            let ink = if theme::contrast(hues[k].fill, look.hub) >= 3.0 { hues[k].fill } else { look.text };
+            let size = if stat { 44.0 } else { 58.0 };
+            // Clipped to the hub, so digits rolling in never show below the dial.
+            let hub_box = Rect::from_min_max(pos2(c.x - HUB * s, c.y - HUB * s), pos2(c.x + HUB * s, c.y - 3.0 * s));
+            self.roll.paint(&painter.with_clip_rect(hub_box.intersect(painter.clip_rect())), mid, size * s, ink, now);
         } else if let (true, Some(n)) = (stat, b.n) {
             // Before a kills or deaths bet: its N where the badge goes.
-            let font = display(26.0 * s);
-            let w = painter.layout_no_wrap(format!("{n}+"), font.clone(), TEXT).size().x;
-            let r = chip(&painter, at(CX, 41.0), vec2(w + 36.0 * s, 42.0 * s), look.pill, look.pill_rim, s);
-            theme::text(&painter, r.center(), Align2::CENTER_CENTER, format!("{n}+"), font, TEXT);
+            theme::text(&painter, mid, Align2::CENTER_CENTER, format!("{n}+"), display(44.0 * s), look.text);
         }
 
         // The two emblems at the dial's ends, ringed in their side's colour when lit.
         for k in 0..2 {
             let x = if k == 0 { 52.0 } else { NOMINAL.x - 52.0 };
             let p = at(x, ROW_Y);
-            painter.circle_filled(p, 38.0 * s, look.ring);
+            painter.circle_filled(p, 44.0 * s, look.ring);
             let edge = if lit(k) { hues[k].fill } else { look.ring_off };
-            painter.circle_stroke(p, 36.5 * s, Stroke::new(3.0 * s, edge));
-            emblems[k].paint_at(ui, icons, p, 48.0 * s, !lit(k));
+            painter.circle_stroke(p, 42.5 * s, Stroke::new(3.0 * s, edge));
+            emblems[k].paint_at(ui, icons, p, 56.0 * s, !lit(k));
         }
 
         // The word in the middle.
         let word = match &b.phase {
             Phase::Idle => b.word.to_uppercase(),
-            Phase::Open { secs_left } => format!("{}:{:02} left", secs_left / 60, secs_left % 60),
+            Phase::Open { secs_left } => format!("{}:{:02}", secs_left / 60, secs_left % 60),
             Phase::Locked => "LOCKED".into(),
             Phase::Checking => "CHECKING".into(),
             Phase::Final { .. } => "FINAL".into(),
             Phase::Refunded => "REFUNDED".into(),
         };
-        let font = display(24.0 * s);
-        let g = painter.layout_no_wrap(word.clone(), font.clone(), TEXT);
+        // Big enough to read when the overlay is shrunk to half size.
+        let font = display(36.0 * s);
+        let g = painter.layout_no_wrap(word.clone(), font.clone(), look.text);
         let breathe = b.phase == Phase::Idle && b.waiting;
         let dot = if breathe { 18.0 * s } else { 0.0 };
-        let pill = chip(&painter, at(CX, ROW_Y), vec2(g.size().x + 40.0 * s + dot, 44.0 * s), look.pill, look.pill_rim, s);
+        let pill = chip(&painter, at(CX, ROW_Y), vec2(g.size().x + 40.0 * s + dot, 50.0 * s), look.pill, look.pill_rim, s);
         let text_x = pill.center().x + dot / 2.0;
         if breathe {
             // One slow breath every 1.6 s; a few frames a second is plenty.
             let a = 0.3 + 0.7 * (0.5 + 0.5 * (now * std::f64::consts::TAU / 1.6).sin()) as f32;
             let x = text_x - g.size().x / 2.0 - 12.0 * s;
-            painter.circle_filled(pos2(x, pill.center().y), 5.0 * s, TEXT.gamma_multiply(a));
+            painter.circle_filled(pos2(x, pill.center().y), 5.0 * s, look.text.gamma_multiply(a));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
         }
-        painter.galley(pos2(theme::ink_left(&g, text_x), theme::cap_top(&painter, &font, pill.center().y)), g, TEXT);
+        painter.galley(pos2(theme::ink_left(&g, text_x), theme::cap_top(&painter, &font, pill.center().y)), g, look.text);
 
         // Below it: the pot while it runs, the payout, the points handed back, or a quiet line.
         let mut note = b.note.clone();
@@ -473,28 +539,32 @@ impl Scoreboard {
             let icon_w = 50.0 * s;
             let pill_w = |g: &egui::Galley| icon_w + 12.0 * s + g.size().x + 52.0 * s;
             // Every digit while it fits on the card; past that, "12.5B".
-            let mut g = painter.layout_no_wrap(grouped(n), font.clone(), TEXT);
+            let mut g = painter.layout_no_wrap(grouped(n), font.clone(), look.text);
             if pill_w(&g) > (NOMINAL.x - 40.0) * s {
-                g = painter.layout_no_wrap(compact(n), font.clone(), TEXT);
+                g = painter.layout_no_wrap(compact(n), font.clone(), look.text);
             }
             let w = pill_w(&g);
             let fill = side.map_or(look.pill, |k| theme::lerp_color(behind, hues[k].fill, 0.42));
-            let r = chip(&painter, at(CX, 424.0), vec2(w, 76.0 * s), fill, theme::wash(0.22), s);
+            let r = chip(&painter, at(CX, 414.0), vec2(w, 80.0 * s), fill, theme::wash(0.22), s);
             let x = r.left() + 22.0 * s;
             let at = pos2(x + icon_w / 2.0, r.center().y);
             match icon {
                 Some(slot) => slot.paint_at(ui, icons, at, icon_w, false),
                 None => crate::emoji::paint_text(ui, crate::emoji::REFUND, at, icon_w, false),
             }
-            painter.galley(pos2(x + icon_w + 12.0 * s, theme::cap_top(&painter, &font, r.center().y)), g, TEXT);
+            painter.galley(pos2(x + icon_w + 12.0 * s, theme::cap_top(&painter, &font, r.center().y)), g, look.text);
         } else if let Some(n) = &note {
-            let wrap = painter.layout(n.clone(), theme::body(18.0 * s), look.dim, 300.0 * s);
-            painter.galley(at(CX, 380.0) - vec2(wrap.size().x / 2.0, 0.0), wrap, look.dim);
+            // Each wrapped line centred, not just the block: with halign
+            // Center the galley's rows centre on its x (epaint LayoutJob).
+            let mut job = egui::text::LayoutJob::simple(n.clone(), theme::body(18.0 * s), look.dim, 300.0 * s);
+            job.halign = egui::Align::Center;
+            let wrap = painter.layout_job(job);
+            painter.galley(at(CX, 374.0), wrap, look.dim);
         }
         if pot.is_some()
             && let Some(n) = &note
         {
-            theme::text(&painter, at(CX, 478.0), Align2::CENTER_CENTER, n, theme::body(16.0 * s), look.dim);
+            theme::text(&painter, at(CX, 484.0), Align2::CENTER_CENTER, n, theme::body(18.0 * s), look.dim);
         }
 
         // How many viewers picked each side: a tag on the foot of its emblem,
@@ -503,11 +573,12 @@ impl Scoreboard {
             for k in 0..2 {
                 let x = if k == 0 { 52.0 } else { NOMINAL.x - 52.0 };
                 let n = sd[k].users;
-                let text = format!("{} {}", compact(n), if n == 1 { "vote" } else { "votes" });
+                let text = compact(n);
                 let (fill, ink) = if lit(k) { (hues[k].fill, hues[k].on) } else { (look.pill, look.trail) };
-                let font = display(16.0 * s);
+                // Sized to stay readable on an overlay shrunk to half size.
+                let font = display(30.0 * s);
                 let g = painter.layout_no_wrap(text, font.clone(), ink);
-                let r = chip(&painter, at(x, ROW_Y + 38.0), vec2(g.size().x + 20.0 * s, 26.0 * s), fill, look.ring, s);
+                let r = chip(&painter, at(x, ROW_Y + 48.0), vec2((g.size().x + 24.0 * s).max(48.0 * s), 38.0 * s), fill, look.ring, s);
                 painter.galley(pos2(theme::ink_left(&g, r.center().x), theme::cap_top(&painter, &font, r.center().y)), g, ink);
             }
         }
@@ -523,7 +594,7 @@ impl Scoreboard {
         };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &summary));
 
-        if self.roll.moving(now) {
+        if self.roll.moving(now) || (self.needle.0 != self.needle.1 && now < self.needle.2 + ROLL_SECS) {
             ui.ctx().request_repaint();
         }
     }
