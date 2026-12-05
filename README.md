@@ -1,14 +1,40 @@
 # Mythic Guess
 
-**Auto predictions for League.** Let your Twitch chat predict every League of Legends game with Channel Points, with no mods needed.
+**Automatic Twitch predictions for League of Legends.** Your chat bets Channel Points on every game you play, and you never touch the Predictions menu again.
 
-- **Champ select starts:** a "Will I win this game?" prediction opens for your viewers (Win / Lose). Or ask about your kills or deaths instead: "Will I get 10+ kills?" (Yes / No).
-- **The game ends:** it pays out automatically, using League's own post-game results.
-- **Remake, dodge or crash:** the prediction is canceled and everyone gets their points back.
+<p align="center">
+  <img src="docs/screenshot.png" alt="Mythic Guess during a live prediction: a half dial split 62% Win and 38% Lose, 41 and 23 votes, 1:24 left, 29,650 points in play" width="360">
+</p>
 
-It's a small Windows app that runs next to the League client. There's nothing to configure, and no server or account to create.
+<p align="center">
+  <a href="https://github.com/MythicDrop/lol-twitch-predictions/releases/latest"><b>⬇ Download for Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start">Quick start</a>
+  &nbsp;·&nbsp;
+  <a href="#faq">FAQ</a>
+  &nbsp;·&nbsp;
+  <a href="https://ko-fi.com/mythicgodx">Support on Ko-fi</a>
+</p>
 
-> Predictions use Twitch Channel Points, which can't be bought or cashed out. No real money is involved, and the app never touches any.
+## What it does
+
+| In League | On your Twitch channel |
+| --- | --- |
+| Champ select starts | A prediction opens: **"Will I win this game?"** (Win / Lose) |
+| The game ends | It pays out by itself, using League's own end-of-game result |
+| Remake, dodge, or League crashes for good | It's canceled and everyone gets their points back |
+
+That's the whole job. No mods clicking buttons, no forgetting to close a prediction mid-game, no paying out the wrong side.
+
+**Also:**
+
+- **Other questions.** Ask "Will I get 10+ kills?" or "Will I die 5+ times?" instead, or pick **Surprise** for a random question each game.
+- **A stream overlay.** A live meter of how chat is voting, see-through around the edges, ready for OBS.
+- **Your colours and icons.** Pick a palette, or swap any icon for an emoji.
+- **Stays out of the way.** It runs at low priority so League always comes first, idles at about half a percent of one CPU core, and lives in the notification area by the clock.
+- **Free and open source.** No account, no server, no ads.
+
+> Predictions use Twitch **Channel Points**, which can't be bought or cashed out. No real money is involved, and the app never touches any.
 
 ## What you need
 
@@ -16,63 +42,138 @@ It's a small Windows app that runs next to the League client. There's nothing to
 - A Twitch channel with **Channel Points** (Affiliates and Partners have them)
 - The League of Legends client
 
-## Install
+## Quick start
 
-1. Download the `.zip` from the [Releases page](https://github.com/MythicDrop/lol-twitch-predictions/releases) and unzip it into a folder you'll keep. There's nothing to install.
-2. Run `auto-predictions.exe`. Keep `auto-predictions-portable.txt` next to it: it's what lets the app update itself. Windows may say *"Windows protected your PC"* because the app isn't code-signed. Click **More info**, then **Run anyway**.
+**1. Download.** Get the `.zip` from the [latest release](https://github.com/MythicDrop/lol-twitch-predictions/releases/latest) and unzip it into a folder you'll keep, such as `Documents\Mythic Guess`. There's no installer.
 
-## First run (about a minute)
+**2. Run `auto-predictions.exe`.** Windows will probably stop it the first time. That's expected (see [why](#why-does-windows-say-windows-protected-your-pc)):
 
-1. Click **Connect Twitch**. The app shows a code and opens Twitch in your browser. Log in as your streaming account and click **Authorize**.
-2. Open League. The app finds it by itself. Click **Start**.
+> **Windows protected your PC** → click **More info** → click **Run anyway**
 
-That's it. Keep the app running while you stream. Closing its window doesn't quit it: it keeps going from the notification area (the 🏆 by the clock). Click the trophy to bring the window back, or right-click it and choose **Quit**.
+**3. Connect Twitch.** Click **Connect Twitch**. The app shows a short code and opens Twitch in your browser. Sign in as your **streaming** account, enter the code if Twitch asks for it, and click **Authorize**.
 
-## While you stream
+**4. Open League.** The app finds the client by itself. Click **Start**.
 
-The app shows the live prediction as a meter: a half dial fills from the left in 🏆 Win's colour and from the right in 💀 Lose's (✅ Yes and ❌ No on a kills or deaths prediction), and a needle points at the split. The badge on top says who leads and by how much, and its number rolls when it changes. The middle says how long the prediction stays open, then LOCKED, then FINAL, and under it are the points in play. At the end only the winning side stays lit. A tag under each side's emblem says how many viewers voted for it. Under the card are the next game's prediction, a pause button, and the last week of games, grouped by stream (a 3-hour gap starts a new one), with how each one went and how many points chat put in.
+**Done.** Queue up: the prediction opens at champ select and pays out when the game ends. Keep the app running while you stream.
 
-The colours are yours: in **Settings → Colors** pick Neutral (graphite, blue and red), Pastel (periwinkle, mint and pink), or Custom to choose each side's colour. The window and the stream overlay both use them.
+### Add the overlay to OBS (optional)
 
-The icons are yours too: in **Settings → Icons** click any box (Win, Lose, Yes, No, Kills, Deaths or Points), press **Win + .** and pick an emoji. Clear a box to get its default back.
+1. In the app, click **Overlay** (top right). A window with just the meter opens.
+2. To place it before your first game, click **Show a sample on the overlay** under the card.
+3. In OBS, add a **Game Capture** source. Set **Mode** to *Capture specific window*, pick **Prediction overlay**, and tick **Allow Transparency**. Only the card shows on stream.
+4. If you get a black box instead: click the overlay window and press **G** to turn its background green, capture it with **Window Capture**, and add a **Chroma Key** filter.
 
-- **It won't cost you FPS:** the app runs at below-normal priority so League always comes first, and its window draws nothing while nothing changes (no looping animations). Idle, it uses about half a percent of one CPU core.
-- **Show it on stream:** click **Overlay** (top right, next to ⚙️ Settings; its light is green while the overlay is showing) to open a window with just the scoreboard. Around the card the window is see-through. In OBS add a **Game Capture** source, set **Mode** to *Capture specific window*, pick "Prediction overlay", and tick **Allow Transparency**: the card sits straight on your stream. If your setup shows a black box instead, click the overlay and press **G** to put it on green, then capture it with **Window Capture** and add a **Chroma Key** filter. Don't minimize the overlay window while it's captured. Between games the overlay shows **NEXT GAME** and the coming question. To place it in OBS before any game, click **Show a sample on the overlay** under the card: a moving sample shows until you stop it or a prediction opens. When no prediction is coming (Twitch not connected, League closed, predictions paused, a skipped game, or a game mode that's off) it shows nothing, so setup problems never reach your stream; the Overlay light turns amber, and hovering it says why.
-- **Refund a prediction:** press and hold **Hold to refund** for about a second. Everyone gets their points back. (Holding prevents accidental refunds mid-game.)
-- **Next game:** pick what chat predicts: Win or lose, **Kills** (N or more), **Deaths** (N or more), or **Surprise** (a random one of the three each game). Kills and deaths are read from League's end-of-game screen, and nothing is read while you play. If they can't be read, everyone gets their points back.
-- **Pause:** click **Pause** on the main screen and no predictions open until you click **Resume**. A prediction that's already open still pays out. To skip only one game, open **Next game** and click **Skip just the next game**: predictions come back by themselves after it (a dodge doesn't use it up).
-- **Settings** (⚙️, top right): the question viewers see, the two answers for a Win or lose prediction (Win and Lose unless you change them, up to 25 characters), how long the prediction stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (starts in the notification area when you sign in), **Get updates automatically**, **Notify me** (a Windows notification when a prediction opens and ends; off by default, since a full-desktop capture would show it) and **Remove all my data**.
-- **Updates:** once a day the app checks for a new version and downloads it in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. After an update, the main screen links to what's new. If the new version doesn't start, the app puts the old one back.
-- **Already running your own prediction?** The app leaves that game alone and picks up again next game.
+Don't minimize the overlay window while OBS captures it. When no prediction is coming (Twitch not connected, League closed, paused, or a skipped game) the overlay shows nothing, so setup problems never reach your stream.
 
-If you don't open the app for 30 days, Twitch signs it out (a Twitch rule for apps like this). The app will show a **Reconnect** button.
+## Using it
 
-## What happens when
+- **Next game.** Click the **Next game** panel to choose what chat predicts: Win or lose, **Kills** (N or more), **Deaths** (N or more), or **Surprise**. Kills and deaths are read from League's end-of-game screen. If they can't be read, everyone gets their points back.
+- **Pause.** The pause button stops predictions until you resume. A prediction that's already open still pays out.
+- **Skip one game.** In **Next game**, click **Skip just the next game**. Predictions come back by themselves after it, and a dodge doesn't use it up.
+- **Refund.** Press and hold **Hold to refund** for about a second. Holding prevents accidental refunds mid-game.
+- **Recent games.** The main screen lists the last week of games, grouped by stream, with how each went and how many points chat put in.
+- **Close the window.** The app keeps running in the notification area (the 🏆 by the clock). Click the trophy to bring the window back, or right-click it and choose **Quit**.
+- **Settings** (⚙️, top right):
+  - **Colors**: Neutral, Pastel, or Custom.
+  - **Icons**: click a box, press **Win + .** and pick any emoji.
+  - **Question and answers**: the question viewers see, the answer names (up to 25 characters), and how long voting stays open.
+  - **Games**: which queues get predictions. ARAM and custom games are off by default. Bot games, TFT and Arena never get one.
+  - **Startup and updates**: **Start with Windows** (starts in the notification area), **Get updates automatically**, and **Notify me** (a Windows notification when a prediction opens and ends; off by default, since a full-desktop capture would show it).
+  - **Your data**: **Remove all my data**.
+
+### What happens when
 
 | In League | Your viewers see |
 | --- | --- |
 | Ready check accepted or declined | nothing (only champ select opens a prediction) |
 | Champ select, ranked or normal | a prediction opens |
 | Someone dodges | canceled, points refunded |
-| The game ends | paid out to **Win** or **Lose** (or **Yes** / **No** for a kills or deaths prediction) |
+| The game ends | paid out to **Win** or **Lose** (or **Yes** / **No** for kills or deaths) |
 | Remake | canceled, points refunded (checked *before* win/lose) |
 | League crashes and you reconnect | stays open and pays out normally |
 | League crashes and doesn't come back within 90 seconds | canceled, points refunded |
-| You already started a prediction yourself | the app skips this game |
+| You already started a prediction yourself | the app leaves that game alone |
 | The app is closed and reopened mid-game | it picks the prediction back up |
 | Twitch has a hiccup | it retries, and doesn't forget, even across a restart |
 
-Bot games, TFT and Arena never get a prediction.
+## FAQ
+
+### Why does Windows say "Windows protected your PC"?
+
+That's Microsoft Defender **SmartScreen**. It warns about any app that isn't code-signed and hasn't been downloaded by many people yet. Code-signing certificates cost hundreds of dollars a year, and this is a free project, so the app isn't signed. It doesn't mean a virus was found.
+
+Click **More info**, then **Run anyway**.
+
+If you'd rather check first:
+
+- The source code is all here, and every release is built from it by [GitHub Actions](.github/workflows/release.yml), not on someone's PC.
+- Each release has a `checksums.txt`. In PowerShell, run `Get-FileHash .\auto-predictions-v*.zip` and compare the hash with the one listed for that file.
+
+Some antivirus programs are also wary of new unsigned apps. If yours quarantines it, you can restore it and add an exception, or report the file to your antivirus as a false positive.
+
+### Can it get my League account banned?
+
+It doesn't touch the game itself: it never reads game memory or injects anything. It only asks the League **client** on your own PC (the launcher) what phase you're in, which queue you're playing, and the end-of-game results, through the client's local API. It only reads; it never changes anything in League.
+
+### Do I need to be an Affiliate or Partner?
+
+Yes. Twitch only gives Channel Points and predictions to Affiliates and Partners.
+
+### Does it cost anything?
+
+No. It's free and open source (MIT). If you'd like to support it, there's [Ko-fi](https://ko-fi.com/mythicgodx).
+
+### Does it lower my FPS?
+
+It runs at below-normal priority so League always comes first, and its window only redraws when something changes. Idle, it uses about half a percent of one CPU core.
+
+### Mac or Linux?
+
+Windows only for now.
+
+### It says "Reconnect"
+
+If you don't open the app for 30 days, Twitch signs it out. That's a Twitch rule for apps like this. Click **Reconnect** and approve it again.
+
+### Nothing happened at champ select
+
+Check the main screen: it says why. The usual causes:
+
+- Twitch isn't connected, or the Twitch account isn't an Affiliate or Partner.
+- Predictions are paused, or you skipped this game.
+- That game mode is off in **Settings → Games**.
+- You already had a prediction running on your channel.
+
+### How do I update?
+
+The app checks once a day and downloads new versions in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. If the new version doesn't start, the app puts the old one back. Keep `auto-predictions-portable.txt` next to the `.exe`: it's what lets that copy update itself.
+
+### How do I uninstall?
+
+In **Settings → Your data**, click **Remove all my data**, then click it again to confirm. That signs out of Twitch, turns off Start with Windows and deletes the app's settings. Then quit the app (right-click the 🏆 → **Quit**) and delete its folder.
 
 ## Privacy
 
-Everything stays on your PC. The app talks to three places: the League client on your own computer (`127.0.0.1`), Twitch's API, and, once a day unless you turn updates off, this project's GitHub releases. Your Twitch sign-in is stored encrypted (Windows DPAPI: only your Windows account on this PC can read it) in `%APPDATA%\io.github.mythicdrop.autopredictions\twitch-token.dat` and only has one permission: managing predictions on your channel. **Disconnect Twitch** in Settings deletes it. **Remove all my data** also turns off Start with Windows and deletes the whole folder. How the app is secured: [docs/threat-model.md](docs/threat-model.md) and [docs/security-checklist.md](docs/security-checklist.md).
+Everything stays on your PC. The app talks to three places:
+
+1. The League client on your own computer (`127.0.0.1`).
+2. Twitch's API.
+3. This project's GitHub releases, once a day, unless you turn updates off.
+
+Your Twitch sign-in is stored encrypted with Windows DPAPI, so only your Windows account on this PC can read it. It has exactly one permission: managing predictions on your channel. It's in `%APPDATA%\io.github.mythicdrop.autopredictions\twitch-token.dat`, and **Disconnect Twitch** in Settings deletes it.
 
 The app keeps a log in the same folder (`log.txt`, plus `log.old.txt` once it grows past 512 KB) so bugs can be tracked down. It records what the app did and any errors, never your Twitch sign-in.
 
+How the app is secured: [docs/threat-model.md](docs/threat-model.md) and [docs/security-checklist.md](docs/security-checklist.md).
+
 ## Found a bug?
 
-In the app, open **Settings**, scroll to **About** and click **Copy details**. That copies the version and the last lines of the log. Then click **Report a bug** (it opens [@mythicgodx on X](https://x.com/mythicgodx)) and paste them with a short note of what happened.
+In the app, open **Settings**, scroll to **About** and click **Copy details**. That copies the version and the last lines of the log. Then either:
+
+- [open an issue](https://github.com/MythicDrop/lol-twitch-predictions/issues) here, or
+- click **Report a bug** in the app (it opens [@mythicgodx on X](https://x.com/mythicgodx)),
+
+and paste the details with a short note of what happened.
 
 ---
 
@@ -93,13 +194,15 @@ native/src/         the window (crate auto-predictions)
   board.rs          the meter card: the dial, the badge, the pot and the vote tags
   emoji.rs          Twemoji pictures, Windows emoji defaults, and the icons you pick
   theme.rs          the palettes (Neutral, Pastel, Custom), type (Bahnschrift, read from Windows)
+  tray.rs           the notification-area icon and Windows notifications
+  when.rs           local dates and times for Recent games
   update.rs         daily update check and Restart to update (fastframe-update)
 native/assets/      Twemoji, the icons (see THIRD-PARTY-NOTICES.md)
                     and update-public-key.hex, the key releases are signed with
 native/packaging/   auto-predictions-portable.txt, shipped next to the .exe
 ```
 
-**Tests:** `cargo test` in `core/` and in `native/`. The bot tests play through whole games against a fake League client and a fake Twitch: wins, remakes, dodges, crashes, restarts, kills and deaths predictions, and API failures.
+**Tests:** `cargo test` in `core/` and in `native/`. The bot tests play through whole games against a fake League client and a fake Twitch: wins, remakes, dodges, crashes, restarts, kills and deaths predictions, skipped games, and API failures.
 
 **Build:** you need Rust 1.98 or newer and the Microsoft C++ Build Tools.
 
@@ -113,7 +216,7 @@ The app is `target\release\auto-predictions.exe`.
 
 The Client ID is compiled in, so streamers never have to register a Twitch app. To get one, register an app at <https://dev.twitch.tv/console/apps> with **Client Type: Public** (the redirect URL isn't used; `http://localhost` is fine). Builds without one can still use it: put `"twitchClientId": "..."` in `%APPDATA%\io.github.mythicdrop.autopredictions\settings.json`.
 
-**Releases:** bump `version` in `native/Cargo.toml`, commit, then push a matching tag (`git tag v0.3.1 && git push origin v0.3.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
+**Releases:** bump `version` in `native/Cargo.toml`, commit, then push a matching tag (`git tag v0.4.1 && git push origin v0.4.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
 
 On Windows, if linking fails with `LNK1104`, your checkout path is too long. Set `CARGO_TARGET_DIR` to a short folder.
 
