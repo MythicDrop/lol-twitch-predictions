@@ -1,0 +1,33 @@
+[package]
+name = "auto-predictions"
+version = "0.3.0"
+description = "Automatic Twitch Channel Points predictions for League of Legends streams"
+license = "MIT"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+[dependencies]
+core_bot = { package = "auto-predictions-core", path = "../core" }
+# egui draws the window itself: no web view, one native binary.
+eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "links", "clipboard"] }
+egui = "0.37"
+egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+# fastframe: the shared foundation for native egui apps (https://fastframe.dev).
+fastframe-graphics = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-autostart = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-instance = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0", features = ["reqwest"] }
+# The updater's HTTP client: the same reqwest 0.12 and TLS as core, blocking
+# because the updater runs on its own thread.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

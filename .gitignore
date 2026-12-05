@@ -1,4 +1,7 @@
-node_modules/
-config.json
-.twitch-token.json
-.prediction-state.json
+# Rust build output
+target/
+
+# Local secrets/state from running the app in place (the app normally keeps these in %APPDATA%)
+twitch-token.json
+state.json
+settings.json

@@ -1,0 +1,20 @@
+[package]
+name = "auto-predictions-core"
+version = "0.2.0"
+description = "The bot behind Auto Predictions: League client polling, the prediction state machine, Twitch calls and saved state. No UI."
+license = "MIT"
+edition = "2021"
+publish = false
+
+[lib]
+name = "core_bot"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+# native-tls: Windows' own TLS stack. Lets the League client connection accept
+# its self-signed 127.0.0.1 certificate without a bundled TLS library.
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+# Reads the LeagueClientUx.exe command line for the local API port + password.
+sysinfo = "0.33"

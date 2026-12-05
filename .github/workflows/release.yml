@@ -1,0 +1,110 @@
+# Builds, signs and publishes a release when a version tag is pushed:
+#
+#   git tag v0.3.1 && git push origin v0.3.1
+#
+# The tag must match `version` in native/Cargo.toml. The release carries what
+# the app's updater (fastframe-update 0.18) reads:
+#
+#   auto-predictions-v<version>-x86_64-pc-windows-msvc.zip
+#       auto-predictions-v<version>-x86_64-pc-windows-msvc/
+#           auto-predictions.exe
+#           auto-predictions-portable.txt   (lets that copy update itself)
+#   checksums.txt       sha256sum format
+#   checksums.txt.sig   raw 64-byte Ed25519 signature over checksums.txt
+#
+# The signing key is the UPDATE_SIGNING_KEY secret (an Ed25519 PEM). Its
+# public half is native/assets/update-public-key.hex, built into the app.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      # Public by nature: every copy of the app carries it.
+      TWITCH_CLIENT_ID: pqqhyummlq4j1m9hc8sd0fj3gpmpgh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' native/Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match native/Cargo.toml version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "NAME=auto-predictions-v$version-$TARGET" >> "$GITHUB_ENV"
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Test
+        run: |
+          (cd core && cargo test --locked)
+          (cd native && cargo test --locked)
+
+      - name: Build
+        working-directory: native
+        run: cargo build --release --locked
+
+      - name: Check the version probe
+        run: |
+          out=$(native/target/release/auto-predictions.exe --version)
+          if [ "$out" != "auto-predictions $VERSION" ]; then
+            echo "::error::--version printed '$out'"
+            exit 1
+          fi
+
+      - name: Package
+        run: |
+          mkdir -p dist/"$NAME"
+          cp native/target/release/auto-predictions.exe dist/"$NAME"/
+          cp native/packaging/auto-predictions-portable.txt dist/"$NAME"/
+          cd dist
+          tar -a -c -f "$NAME.zip" "$NAME"
+          sha256sum "$NAME.zip" > checksums.txt
+          cat checksums.txt
+
+      - name: Sign
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          key="$RUNNER_TEMP/update-signing-key.pem"
+          trap 'rm -f "$key"' EXIT
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::The UPDATE_SIGNING_KEY secret is missing"
+            exit 1
+          fi
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          # Refuse to sign with any key but the one the app trusts.
+          signing=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+          trusted=$(tr -d ' \r\n' < native/assets/update-public-key.hex)
+          if [ "$signing" != "$trusted" ]; then
+            echo "::error::UPDATE_SIGNING_KEY does not match native/assets/update-public-key.hex"
+            exit 1
+          fi
+          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/checksums.txt -out dist/checksums.txt.sig
+          test "$(wc -c < dist/checksums.txt.sig)" -eq 64
+          openssl pkey -in "$key" -pubout -out "$RUNNER_TEMP/public.pem"
+          openssl pkeyutl -verify -rawin -pubin -inkey "$RUNNER_TEMP/public.pem" -in dist/checksums.txt -sigfile dist/checksums.txt.sig
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/$NAME.zip" dist/checksums.txt dist/checksums.txt.sig \
+            --title "Auto Predictions for League $VERSION" \
+            --generate-notes

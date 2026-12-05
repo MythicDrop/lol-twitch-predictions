@@ -1,96 +1,119 @@
-# lol-twitch-predictions
+# Auto Predictions for League
 
-Automatic Twitch **Channel Points predictions** for League of Legends streams. No mods needed.
+Let your Twitch chat bet Channel Points on every League of Legends game, with no mods needed.
 
-- **Champ select starts:** a "Will the streamer win this game?" prediction opens (Win / Lose).
-- **Game ends:** it resolves from the League client's own post-game stats.
-- **Remake, dodge, or crash:** it cancels the prediction, which refunds everyone's points.
+- **Champ select starts:** a "Will I win this game?" prediction opens for your viewers (Win / Lose). Or bet on your kills or deaths instead: "Will I get 10+ kills?" (Yes / No).
+- **The game ends:** it pays out automatically, using League's own post-game results.
+- **Remake, dodge or crash:** the prediction is canceled and everyone gets their points back.
 
-It runs on the streamer's PC next to the League client. It has no dependencies and no server, and it uses no Twitch client secret.
+It's a small Windows app that runs next to the League client. There's nothing to configure, and no server or account to create.
 
-> Viewers bet Twitch Channel Points, which aren't real money. This tool doesn't touch real money.
+> Viewers bet Twitch Channel Points, which aren't real money. This app never touches real money.
 
-## Requirements
+## What you need
 
-- **Node.js 18+**
-- A Twitch channel that has **Channel Points** (an Affiliate/Partner feature)
-- Windows or macOS with the League client installed
+- Windows 10 or 11
+- A Twitch channel with **Channel Points** (Affiliates and Partners have them)
+- The League of Legends client
 
-## Setup (once)
+## Install
 
-1. **Register a Twitch app** at <https://dev.twitch.tv/console/apps>:
-   - **Client Type:** `Public`
-   - **OAuth Redirect URL:** `http://localhost` (the form asks for one, but this tool doesn't use it)
-   - Copy the **Client ID**.
-2. **Configure:** copy `config.example.json` to `config.json` and paste your Client ID.
-3. **Log in** as the streamer's Twitch account:
-   ```
-   npm run login
-   ```
-   It prints a link and a code. Open the link, enter the code and approve. The token is saved to `.twitch-token.json`. Keep that file private.
+1. Download the `.zip` from the [Releases page](https://github.com/MythicDrop/lol-twitch-predictions/releases) and unzip it into a folder you'll keep. There's nothing to install.
+2. Run `auto-predictions.exe`. Keep `auto-predictions-portable.txt` next to it: it's what lets the app update itself. Windows may say *"Windows protected your PC"* because the app isn't code-signed. Click **More info**, then **Run anyway**.
 
-## Each stream
+## First run (about a minute)
 
-```
-npm start
-```
+1. Click **Connect Twitch**. The app shows a code and opens Twitch in your browser. Log in as your streaming account and click **Authorize**.
+2. Open League. The app finds it by itself. Click **Start**.
 
-Leave the window open while you play. It waits for the League client and handles everything from there.
-To refund the current prediction by hand, type `cancel` in the window and press Enter.
+That's it. Keep the app open while you stream.
 
-If you go 30 days without running it, the login expires (a Twitch rule for public apps). Run `npm run login` again.
+## While you stream
 
-## Config
+The app shows the live bet like a stock price: one big number (Win's share of the points) whose digits roll when it changes, a line chart of how it moved since betting opened (hover it to see earlier values), a row per side with how many viewers bet and how many points (Win in Twitch's prediction blue, the same blue viewers see in chat, and Lose in a dim red), and a countdown until betting closes. Once betting closes the chart goes away and the app shows the locked bet, then the result and the payout. Recent games list how much chat bet on each one.
 
-`config.json`. Everything except `clientId` is optional.
+- **It won't cost you FPS:** the app runs at below-normal priority so League always comes first, and its window draws nothing while nothing changes (no looping animations). Idle, it uses about half a percent of one CPU core.
+- **Show it on stream:** click the overlay button (top right, next to Settings) to open a small window with just the bet: the big %, the live chart, the two sides and a win/lose icon. In OBS add a **Window Capture** of "Prediction overlay". OBS can't capture a see-through window, so to cut out the card, click the overlay and press **G** to put it on green, then add a **Chroma Key** filter in OBS. Don't minimize the overlay window while it's captured.
+- **Refund a prediction:** press and hold **Hold to refund** for about a second. Everyone gets their points back. (Holding prevents accidental refunds mid-game.)
+- **Next game:** pick what chat bets on: Win or lose, **Kills** (N or more) or **Deaths** (N or more). Kills and deaths are read from League's end-of-game screen, and nothing is read while you play. If they can't be read, everyone gets their points back.
+- **Pause:** click **Pause** on the main screen and no predictions open until you click **Resume**. A prediction that's already open still pays out.
+- **Settings** (top right): the question viewers see, the two answers for a Win or lose bet (Win and Lose unless you change them, up to 25 characters), how long betting stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (opens minimized when you sign in) and **Get updates automatically**.
+- **Updates:** once a day the app checks for a new version and downloads it in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. If the new version doesn't start, the app puts the old one back.
+- **Already running your own prediction?** The app leaves that game alone and picks up again next game.
 
-| key | default | notes |
-| --- | --- | --- |
-| `clientId` | — | Your Twitch app's Client ID (or set the `TWITCH_CLIENT_ID` env var) |
-| `title` | `Will the streamer win this game?` | 45 characters max (Twitch limit) |
-| `windowSeconds` | `300` | How long betting stays open after champ select starts (30–1800) |
-| `crashTimeoutSecs` | `90` | How long to wait for a crashed client before refunding |
-| `queues` | see below | Which queues get a prediction |
-| `leagueInstallDir` | auto | Only needed if auto-detection fails |
+If you don't open the app for 30 days, Twitch signs it out (a Twitch rule for apps like this). The app will show a **Reconnect** button.
 
-```json
-"queues": { "soloDuo": true, "flex": true, "normals": true, "aram": false, "customs": false }
-```
+## What happens when
+
+| In League | Your viewers see |
+| --- | --- |
+| Ready check accepted or declined | nothing (only champ select opens a prediction) |
+| Champ select, ranked or normal | a prediction opens |
+| Someone dodges | canceled, points refunded |
+| The game ends | paid out to **Win** or **Lose** (or **Yes** / **No** for a kills or deaths bet) |
+| Remake | canceled, points refunded (checked *before* win/lose) |
+| League crashes and you reconnect | stays open and pays out normally |
+| League crashes and doesn't come back within 90 seconds | canceled, points refunded |
+| You already started a prediction yourself | the app skips this game |
+| The app is closed and reopened mid-game | it picks the prediction back up |
+| Twitch has a hiccup | it retries, and doesn't forget, even across a restart |
 
 Bot games, TFT and Arena never get a prediction.
 
-## How it decides
+## Privacy
 
-| What happens in League | What viewers see |
-| --- | --- |
-| Ready check accepted or declined | nothing (only champ select opens a prediction) |
-| Champ select, ranked or normal | prediction opens |
-| Someone dodges | canceled, points refunded |
-| Game ends normally | resolved **Win** or **Lose** |
-| Remake | canceled, points refunded (checked *before* win/lose) |
-| Client crashes and you reconnect | stays open and resolves normally |
-| Client crashes and doesn't come back within `crashTimeoutSecs` | canceled, points refunded |
-| You already started a prediction by hand | the bot leaves this game alone |
-| The bot is restarted mid-game | picks the prediction back up from `.prediction-state.json` |
-| Twitch has a hiccup | retries; queued results survive a restart |
+Everything stays on your PC. The app talks to three places: the League client on your own computer (`127.0.0.1`), Twitch's API, and, once a day unless you turn updates off, this project's GitHub releases. Your Twitch sign-in is stored in `%APPDATA%\io.github.mythicdrop.autopredictions\twitch-token.json` and only has one permission: managing predictions on your channel. **Disconnect Twitch** in Settings deletes it.
 
-## How it works
+---
 
-- `src/lcu.js` finds the League client's local API port and password. It reads them from the `LeagueClientUx` command line, or from the `lockfile` if that fails. Then it polls `/lol-gameflow/v1/gameflow-phase`, `/lol-gameflow/v1/session` (queue type) and `/lol-end-of-game/v1/eog-stats-block` (the result) on `127.0.0.1`.
-- `src/machine.js` is a pure state machine. It turns phases and stats into create, resolve and cancel decisions. Most of the edge-case logic lives here, and it's fully unit-tested.
-- `src/twitch.js` handles the [device code login](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow) and the [Helix Predictions API](https://dev.twitch.tv/docs/api/reference/predictions). It needs one scope: `channel:manage:predictions`.
-- `src/bot.js` connects them all and runs every 2 seconds.
+## For developers
+
+The app is native Rust: [egui](https://github.com/emilk/egui) on [fastframe](https://fastframe.dev), one `.exe` with no web view.
 
 ```
-npm test
+core/src/           the bot, with no window (crate auto-predictions-core)
+  prediction/       pure state machine: phases + post-game stats -> create / resolve / cancel
+  lcu/              finds the League client's local API (command line, then lockfile)
+  twitch.rs         device-code sign-in + Helix Predictions calls
+  bot.rs            ties them together, runs every 2 seconds, persists state
+  app.rs            loads and saves, signs in, carries out the streamer's clicks
+native/src/         the window (crate auto-predictions)
+  main.rs           starts the bot on its own thread and opens the window
+  screens.rs        setup, sign-in code, main screen, Settings, Next game, overlay
+  ticker.rs         the live bet: rolling digits, the chart, the rows
+  theme.rs          colors, type and fonts
+  update.rs         daily update check and Restart to update (fastframe-update)
+native/assets/      Atkinson Hyperlegible Next, the icons (see THIRD-PARTY-NOTICES.md)
+                    and update-public-key.hex, the key releases are signed with
+native/packaging/   auto-predictions-portable.txt, shipped next to the .exe
 ```
 
-The tests play through whole games against a fake League client and a fake Twitch: wins, remakes, dodges, crashes, restarts and API failures.
+**Tests:** `cargo test` in `core/` and in `native/`. The bot tests play through whole games against a fake League client and a fake Twitch: wins, remakes, dodges, crashes, restarts, kills and deaths bets, and API failures.
+
+**Build:** you need Rust 1.98 or newer and the Microsoft C++ Build Tools.
+
+```
+cd native
+set TWITCH_CLIENT_ID=your_client_id
+cargo build --release
+```
+
+The app is `target\release\auto-predictions.exe`.
+
+The Client ID is compiled in, so streamers never have to register a Twitch app. To get one, register an app at <https://dev.twitch.tv/console/apps> with **Client Type: Public** (the redirect URL isn't used; `http://localhost` is fine). Builds without one can still use it: put `"twitchClientId": "..."` in `%APPDATA%\io.github.mythicdrop.autopredictions\settings.json`.
+
+**Releases:** bump `version` in `native/Cargo.toml`, commit, then push a matching tag (`git tag v0.3.1 && git push origin v0.3.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
+
+On Windows, if linking fails with `LNK1104`, your checkout path is too long. Set `CARGO_TARGET_DIR` to a short folder.
+
+**How it talks to League:** it reads the `LeagueClientUx` command line (`--app-port`, `--remoting-auth-token`) or the `lockfile`, then polls `/lol-gameflow/v1/gameflow-phase`, `/lol-gameflow/v1/session` (queue) and `/lol-end-of-game/v1/eog-stats-block` (result, and your kills and deaths from `localPlayer.stats`) on `127.0.0.1`.
+
+**How it talks to Twitch:** the [Device Code Grant](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow) (public client, no secret) and the [Predictions API](https://dev.twitch.tv/docs/api/reference/#create-prediction), with one scope: `channel:manage:predictions`.
 
 ## Disclaimer
 
-Not affiliated with or endorsed by Riot Games or Twitch. The League client API is unofficial and can change with any patch. This tool only reads from it.
+Not affiliated with or endorsed by Riot Games or Twitch. The League client API is unofficial and can change with any patch. This app only reads from it.
 
 ## License
 
-MIT
+MIT. Icons from [Lucide](https://lucide.dev) (ISC); font Atkinson Hyperlegible Next (SIL OFL 1.1). See `native/THIRD-PARTY-NOTICES.md`.
