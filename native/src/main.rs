@@ -115,6 +115,8 @@ fn main() -> eframe::Result {
 
     let dir = app::data_dir();
     let _ = std::fs::create_dir_all(&dir);
+    core_bot::log::init(&dir);
+    core_bot::log!("[app] started version {}", env!("CARGO_PKG_VERSION"));
     let core = Core::load(dir);
     let updates = update::Updates::default();
     updates.set_enabled(core.bot.settings.auto_update);

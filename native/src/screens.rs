@@ -84,7 +84,7 @@ impl Start {
 /// (the login start, a downloaded update), then close.
 fn exit_removed(updates: &crate::update::Updates) -> ! {
     if let Err(e) = autostart().set(None) {
-        eprintln!("[app] could not turn off Start with Windows: {e}");
+        core_bot::log!("[app] could not turn off Start with Windows: {e}");
     }
     updates.discard();
     std::process::exit(0);
@@ -218,7 +218,7 @@ impl App {
             let a = autostart();
             // Hidden: at login it opens minimized, out of the way of the stream setup.
             if let Err(e) = a.set(on.then_some(fastframe_autostart::Start::Hidden)) {
-                eprintln!("[app] could not change Start with Windows: {e}");
+                core_bot::log!("[app] could not change Start with Windows: {e}");
             }
             *slot.lock().expect("autostart slot") = Some(a.state());
             if let Some(ctx) = ctx.lock().ok().and_then(|c| c.clone()) {
@@ -544,6 +544,16 @@ fn status(snap: &Snapshot) -> Status {
     }
 }
 
+/// Where bug reports go.
+const BUG_REPORTS: &str = "https://x.com/mythicgodx";
+
+const RIOT_DISCLAIMER: &str = "Auto Predictions for League isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.";
+
+/// What Copy details puts on the clipboard. The log holds no tokens.
+fn bug_details() -> String {
+    format!("Auto Predictions for League {}\n\nRecent log:\n{}", env!("CARGO_PKG_VERSION"), core_bot::log::tail(40))
+}
+
 /// The result's second line. Twitch's totals can be missing (a failed
 /// read), which is different from zero people picking the winning side.
 fn paid_line(outcomes: Option<&[OutcomeTotal]>, side: &str) -> String {
@@ -854,6 +864,30 @@ impl App {
             }
             self.remove_armed = !self.remove_armed;
         }
+
+        ui.add_space(24.0);
+        rule_here(ui);
+        ui.add_space(24.0);
+        label_strong(ui, "About");
+        ui.add_space(8.0);
+        para(ui, &format!("Version {}", env!("CARGO_PKG_VERSION")), DIM);
+        ui.add_space(16.0);
+        para(ui, "Found a bug? Copy the details, then send them with what happened.", FAINT);
+        ui.add_space(16.0);
+        ui.horizontal(|ui| {
+            if pill(ui, "Report a bug", Some((Icon::ChevronRight, true)), Kind::Quiet, true, false).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(BUG_REPORTS));
+            }
+            if pill(ui, "Copy details", None, Kind::Quiet, true, false).clicked() {
+                ui.ctx().copy_text(bug_details());
+                let t = ui.ctx().input(|i| i.time);
+                self.toast = Some(("Copied the version and recent log".into(), t + TOAST_SECS));
+            }
+        });
+        ui.add_space(24.0);
+        // Required by Riot's developer policy, visible in the product:
+        // https://developer.riotgames.com/policies/general ("Core Policies").
+        para(ui, RIOT_DISCLAIMER, FAINT);
     }
 
     fn bet_page(&mut self, ui: &mut Ui) {

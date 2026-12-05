@@ -5,6 +5,7 @@
 
 pub mod bot;
 pub mod lcu;
+pub mod log;
 pub mod prediction;
 pub mod secret;
 pub mod store;

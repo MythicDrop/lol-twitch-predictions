@@ -23,10 +23,10 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) {
     match serde_json::to_vec_pretty(value) {
         Ok(bytes) => {
             if let Err(e) = write_atomic(path, &bytes) {
-                eprintln!("[store] could not save {}: {e}", path.display());
+                crate::log!("[store] could not save {}: {e}", path.display());
             }
         }
-        Err(e) => eprintln!("[store] could not encode {}: {e}", path.display()),
+        Err(e) => crate::log!("[store] could not encode {}: {e}", path.display()),
     }
 }
 

@@ -44,7 +44,7 @@ The data folder is `%APPDATA%\io.github.mythicdrop.autopredictions`.
 
 | Surface | Direction | Who can reach it | Protection |
 | --- | --- | --- | --- |
-| Data folder (`settings.json`, `state.json`, `twitch-token.dat`) | Local files | The user's account | Folder ACL. The token is DPAPI-encrypted for this user on this PC, with app-specific entropy (`core/src/secret.rs`). Writes go through a temp file and a rename. |
+| Data folder (`settings.json`, `state.json`, `twitch-token.dat`, `log.txt`) | Local files | The user's account | Folder ACL. The log holds phases, counts and errors, never tokens (`core/src/log.rs`). The token is DPAPI-encrypted for this user on this PC, with app-specific entropy (`core/src/secret.rs`). Writes go through a temp file and a rename. |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry | Registry | The user's account | Holds only the exe path and `--start-hidden`. |
 | Single-instance port (fastframe-instance) | Inbound, loopback | Any local process | Bound to `127.0.0.1`. Each request must carry a random token kept in the user's profile. The only command is `show`. |
 | League client API, `https://127.0.0.1:<port>` | Outbound, loopback | Whatever listens on that port | Certificate must chain to Riot's published root, `core/assets/riotgames.pem` (from <https://static.developer.riotgames.com/docs/lol/riotgames.pem>); built-in roots are off for this connection. Sends the per-launch password only after that check. |

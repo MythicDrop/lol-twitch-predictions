@@ -64,6 +64,12 @@ Bot games, TFT and Arena never get a prediction.
 
 Everything stays on your PC. The app talks to three places: the League client on your own computer (`127.0.0.1`), Twitch's API, and, once a day unless you turn updates off, this project's GitHub releases. Your Twitch sign-in is stored encrypted (Windows DPAPI: only your Windows account on this PC can read it) in `%APPDATA%\io.github.mythicdrop.autopredictions\twitch-token.dat` and only has one permission: managing predictions on your channel. **Disconnect Twitch** in Settings deletes it. **Remove all my data** also turns off Start with Windows and deletes the whole folder. How the app is secured: [docs/threat-model.md](docs/threat-model.md) and [docs/security-checklist.md](docs/security-checklist.md).
 
+The app keeps a log in the same folder (`log.txt`, plus `log.old.txt` once it grows past 512 KB) so bugs can be tracked down. It records what the app did and any errors, never your Twitch sign-in.
+
+## Found a bug?
+
+In the app, open **Settings**, scroll to **About** and click **Copy details**. That copies the version and the last lines of the log. Then click **Report a bug** (it opens [@mythicgodx on X](https://x.com/mythicgodx)) and paste them with a short note of what happened.
+
 ---
 
 ## For developers
@@ -112,7 +118,9 @@ On Windows, if linking fails with `LNK1104`, your checkout path is too long. Set
 
 ## Disclaimer
 
-Not affiliated with or endorsed by Riot Games or Twitch. The League client API is unofficial and can change with any patch. This app only reads from it.
+Auto Predictions for League isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+
+Not affiliated with or endorsed by Twitch. The League client API is unofficial and can change with any patch. This app only reads from it.
 
 ## License
 

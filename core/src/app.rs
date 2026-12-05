@@ -350,7 +350,7 @@ pub fn yield_to_the_game() {
     // SetPriorityClass only reads it. A failure just leaves normal priority.
     let ok = unsafe { SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS) };
     if ok == 0 {
-        eprintln!("[app] could not lower process priority");
+        crate::log!("[app] could not lower process priority");
     }
 }
 #[cfg(not(windows))]

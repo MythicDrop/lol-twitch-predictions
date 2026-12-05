@@ -357,7 +357,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 self.reconcile_on_start(&phase, now).await;
                 self.last_phase = Some(phase);
             } else if self.last_phase.as_deref() != Some(phase.as_str()) {
-                eprintln!("[lol] phase: {phase}");
+                crate::log!("[lol] phase: {phase}");
                 self.last_phase = Some(phase.clone());
                 self.on_phase(&phase, now).await;
             }
@@ -413,7 +413,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 if e.status == 401 {
                     self.auth_failed = true;
                 }
-                eprintln!("[twitch] could not read bet totals: {e}");
+                crate::log!("[twitch] could not read bet totals: {e}");
             }
         }
     }
@@ -429,7 +429,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 // The client is gone. If a game was live, report None so the
                 // crash timeout can refund instead of leaving points locked.
                 if matches!(self.last_phase.as_deref(), Some(p) if p != "None") {
-                    eprintln!("[lol] League client closed");
+                    crate::log!("[lol] League client closed");
                     return Some("None".into());
                 }
                 // At startup with a leftover prediction we wait for the client
@@ -437,13 +437,13 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 return None;
             }
             self.connected = true;
-            eprintln!("[lol] connected to the League client");
+            crate::log!("[lol] connected to the League client");
         }
         match self.league.phase().await {
             Ok(p) => Some(p),
             Err(e) => {
                 // A blip, or the client restarted with new credentials.
-                eprintln!("[lol] lost connection to the client ({e})");
+                crate::log!("[lol] lost connection to the client ({e})");
                 self.connected = false;
                 self.league.disconnect();
                 None
@@ -461,12 +461,12 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
 
         if phase == GameflowPhase::ChampSelect {
             if self.settings.paused {
-                eprintln!("[bot] paused; no prediction this game");
+                crate::log!("[bot] paused; no prediction this game");
                 self.show(Shown::Skipped("Predictions are paused.".into()), now, 5400.0);
                 return;
             }
             if !self.twitch_ready() {
-                eprintln!("[bot] Twitch isn't connected; no prediction this game");
+                crate::log!("[bot] Twitch isn't connected; no prediction this game");
                 self.show(Shown::Skipped("Twitch isn't connected.".into()), now, 5400.0);
                 return;
             }
@@ -474,14 +474,14 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 Ok(s) => {
                     self.current_queue = queue_name(&s);
                     if let QueueGateDecision::Skip(reason) = queue_gate(&s, &self.settings.machine()) {
-                        eprintln!("[bot] no prediction for this game: {reason}");
+                        crate::log!("[bot] no prediction for this game: {reason}");
                         self.show(Shown::Skipped(skip_words(&reason)), now, 5400.0);
                         return; // never arm the machine for this game
                     }
                 }
                 Err(e) => {
                     self.current_queue = "League game".into();
-                    eprintln!("[bot] queue info unavailable, creating anyway ({e})");
+                    crate::log!("[bot] queue info unavailable, creating anyway ({e})");
                 }
             }
         }
@@ -505,7 +505,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
     }
 
     async fn reconcile_on_start(&mut self, phase: &str, now: f64) {
-        eprintln!("[bot] a prediction was left open last time; client phase is {phase}");
+        crate::log!("[bot] a prediction was left open last time; client phase is {phase}");
         let open = self.data.open.as_ref().map(|_| OpenPrediction::default());
         match reconcile(open, GameflowPhase::from_lcu_str(phase)) {
             ReconcileDecision::StartIdle => {}
@@ -628,11 +628,11 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 self.totals_at = f64::NEG_INFINITY; // read the first bets on the next tick
                 self.persist();
                 self.machine.on_create_result(CreateResult::Created);
-                eprintln!("[twitch] prediction opened ({window}s to bet)");
+                crate::log!("[twitch] prediction opened ({window}s to bet)");
             }
             Err(e) if is_active_prediction_conflict(&e) => {
                 self.machine.on_create_result(CreateResult::Conflict);
-                eprintln!("[twitch] a prediction is already running on the channel; skipping this game");
+                crate::log!("[twitch] a prediction is already running on the channel; skipping this game");
             }
             Err(e) => {
                 if e.status == 401 {
@@ -640,7 +640,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 }
                 self.machine.on_create_result(CreateResult::Failed);
                 self.retry_create = true;
-                eprintln!("[twitch] create failed, will retry: {e}");
+                crate::log!("[twitch] create failed, will retry: {e}");
             }
         }
     }
@@ -658,16 +658,16 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 JobKind::Cancel { .. } => tw.cancel(&job.id).await,
             };
             match res {
-                Ok(()) => eprintln!("[twitch] prediction ended: {:?}", job.kind),
+                Ok(()) => crate::log!("[twitch] prediction ended: {:?}", job.kind),
                 // 400/404: already ended (e.g. by hand on Twitch). Nothing left to do.
                 Err(e) if e.status == 400 || e.status == 404 => {
-                    eprintln!("[twitch] prediction was already ended elsewhere ({})", e.status)
+                    crate::log!("[twitch] prediction was already ended elsewhere ({})", e.status)
                 }
                 Err(e) => {
                     if e.status == 401 {
                         self.auth_failed = true;
                     }
-                    eprintln!("[twitch] could not end prediction, will retry: {e}");
+                    crate::log!("[twitch] could not end prediction, will retry: {e}");
                     left.push(job);
                 }
             }
