@@ -166,11 +166,14 @@ pub struct PredictionView {
     /// streamer's own labels).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub labels: Option<[String; 2]>,
+    /// For a finished kills or deaths bet: [your count, the bet's N].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stat: Option<[u32; 2]>,
 }
 
 impl PredictionView {
     fn plain(state: &'static str) -> Self {
-        Self { state, closes_at: None, window_secs: None, title: None, reason: None, outcomes: None, queue: None, series: None, labels: None }
+        Self { state, closes_at: None, window_secs: None, title: None, reason: None, outcomes: None, queue: None, series: None, labels: None, stat: None }
     }
     fn with(mut self, outcomes: Option<Vec<OutcomeTotal>>) -> Self {
         self.outcomes = outcomes;
@@ -286,6 +289,8 @@ pub struct Bot<L: League, P: PredictionApi> {
     ended_title: Option<String>,
     /// The answers of the prediction that just ended.
     ended_labels: Option<[String; 2]>,
+    /// [your count, N] of the stat bet that just ended.
+    ended_stat: Option<[u32; 2]>,
 }
 
 const SERIES_MAX: usize = 240;
@@ -328,6 +333,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
             score: None,
             ended_title: None,
             ended_labels: None,
+            ended_stat: None,
         }
     }
 
@@ -533,9 +539,17 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
             Some(PredictionIntent::ResolvePrediction { outcome }) => {
                 let Some(open) = self.data.open.take() else { return };
                 // `win` means the first choice pays: Win, or Yes for a stat bet.
+                let mut stat = None;
                 let win = if open.bet.is_stat() {
                     match self.score {
-                        Some((k, d)) => open.bet.yes(k, d).unwrap_or(false),
+                        Some((k, d)) => {
+                            stat = match open.bet {
+                                Bet::Kills { n } => Some([k, u32::from(n)]),
+                                Bet::Deaths { n } => Some([d, u32::from(n)]),
+                                Bet::Win => None,
+                            };
+                            open.bet.yes(k, d).unwrap_or(false)
+                        }
                         None => {
                             // Never guess: a wrong payout can't be undone, a refund is fair.
                             let what = if matches!(open.bet, Bet::Kills { .. }) { "kills" } else { "deaths" };
@@ -551,6 +565,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 match winning_outcome_id(&open.outcomes, &want) {
                     Some(w) => {
                         self.queue_end(open, JobKind::Resolve { winning_outcome_id: w, win }, if win { "win" } else { "loss" }, None, now);
+                        self.ended_stat = stat;
                         self.show(if win { Shown::Won } else { Shown::Lost }, now, RESULT_SECS);
                     }
                     None => {
@@ -579,6 +594,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
         let question = open.bet.is_stat().then(|| open.title.clone());
         self.ended_title = question.clone();
         self.ended_labels = Some(open.choices());
+        self.ended_stat = None;
         self.data.pending.push(Job { id: open.id, kind });
         self.data.history.insert(
             0,
@@ -707,6 +723,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                     queue: Some(o.queue.clone()),
                     series: None,
                     labels: Some(o.choices()),
+                    stat: None,
                 }
                 .line(&self.series);
             }
@@ -722,6 +739,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                     let mut v = PredictionView::plain(state).with(self.ended_totals.clone()).line(&self.ended_series);
                     v.title = self.ended_title.clone();
                     v.labels = self.ended_labels.clone();
+                    v.stat = self.ended_stat;
                     return v;
                 }
                 Shown::Refunded(r) => {
@@ -1174,6 +1192,7 @@ mod tests {
         assert_eq!((h.result.as_str(), h.question.as_deref()), ("win", Some("Will I get 10+ kills?")));
         let v = w.bot.view(w.now);
         assert_eq!((v.state, v.title.as_deref()), ("won", Some("Will I get 10+ kills?")));
+        assert_eq!(v.stat, Some([10, 10]));
     }
 
     #[tokio::test]
@@ -1182,6 +1201,7 @@ mod tests {
         play_stat_game(&mut w, Some((9, 0))).await;
         assert_eq!(w.tw.calls()[1], "resolve p1 p1-no");
         assert_eq!(w.saved().history[0].result, "loss");
+        assert_eq!(w.bot.view(w.now).stat, Some([9, 10]));
     }
 
     #[tokio::test]
@@ -1190,6 +1210,7 @@ mod tests {
         play_stat_game(&mut w, Some((0, 6))).await;
         assert_eq!(w.tw.calls()[0], "create p1 Will I die 5+ times? 300");
         assert_eq!(w.tw.calls()[1], "resolve p1 p1-yes");
+        assert_eq!(w.bot.view(w.now).stat, Some([6, 5]));
     }
 
     #[tokio::test]

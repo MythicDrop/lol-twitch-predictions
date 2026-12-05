@@ -4,9 +4,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod board;
+mod emoji;
 mod screens;
 mod theme;
-mod ticker;
 mod update;
 
 use core_bot::app::{self, Action, Changed, Core, Shared, Snapshot};
@@ -20,33 +21,14 @@ fastframe_icons::icons! {
         prefix: "autopredictions-icon-",
         directory: "../assets/icons/",
         ArrowLeft => "arrow-left",
-        Ban => "ban",
         Check => "check",
         ChevronRight => "chevron-right",
-        CircleAlert => "circle-alert",
-        CircleCheck => "circle-check",
-        Circle => "circle",
-        Clock => "clock",
-        Coins => "coins",
         Copy => "copy",
-        Dices => "dices",
         ExternalLink => "external-link",
-        Gamepad => "gamepad-2",
         Hourglass => "hourglass",
-        Lock => "lock",
         Minus => "minus",
-        Overlay => "picture-in-picture-2",
-        Pause => "pause",
-        Play => "play",
         Plus => "plus",
-        Radio => "radio",
-        Settings => "settings-2",
-        Skull => "skull",
-        Timer => "timer",
-        Trophy => "trophy",
         Twitch => "twitch",
-        Undo => "undo-2",
-        X => "x",
     }
 }
 

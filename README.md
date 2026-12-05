@@ -30,14 +30,14 @@ That's it. Keep the app open while you stream.
 
 ## While you stream
 
-The app shows the live bet like a stock price: one big number (Win's share of the points) whose digits roll when it changes, a line chart of how it moved since betting opened (hover it to see earlier values), a row per side with how many viewers bet and how many points (Win in Twitch's prediction blue, the same blue viewers see in chat, and Lose in a dim red), and a countdown until betting closes. Once betting closes the chart goes away and the app shows the locked bet, then the result and the payout. Recent games list how much chat bet on each one.
+The app shows the live bet as a scoreboard: 🏆 Win faces 💀 Lose (or ✅ Yes faces ❌ No on a kills or deaths bet), each glowing in its own colour as brightly as its share of the points, with that share as a big number whose digits roll when it changes. The middle says how long betting stays open, then LOCKED, then FINAL. At the end the winning side stays lit, the losing side goes grey, and the points chat bet show under the winner. Along the bottom, 👥 counts how many viewers picked each side. Recent games list how each one went and how much chat bet.
 
 - **It won't cost you FPS:** the app runs at below-normal priority so League always comes first, and its window draws nothing while nothing changes (no looping animations). Idle, it uses about half a percent of one CPU core.
-- **Show it on stream:** click the overlay button (top right, next to Settings) to open a small window with just the bet: the big %, the live chart, the two sides and a win/lose icon. In OBS add a **Window Capture** of "Prediction overlay". OBS can't capture a see-through window, so to cut out the card, click the overlay and press **G** to put it on green, then add a **Chroma Key** filter in OBS. Don't minimize the overlay window while it's captured.
+- **Show it on stream:** click 📺 (top right, next to ⚙️ Settings) to open a window with just the scoreboard. In OBS add a **Window Capture** of "Prediction overlay". OBS can't capture a see-through window, so to cut out the card, click the overlay and press **G** to put it on green, then add a **Chroma Key** filter in OBS. Don't minimize the overlay window while it's captured.
 - **Refund a prediction:** press and hold **Hold to refund** for about a second. Everyone gets their points back. (Holding prevents accidental refunds mid-game.)
 - **Next game:** pick what chat bets on: Win or lose, **Kills** (N or more) or **Deaths** (N or more). Kills and deaths are read from League's end-of-game screen, and nothing is read while you play. If they can't be read, everyone gets their points back.
 - **Pause:** click **Pause** on the main screen and no predictions open until you click **Resume**. A prediction that's already open still pays out.
-- **Settings** (top right): the question viewers see, the two answers for a Win or lose bet (Win and Lose unless you change them, up to 25 characters), how long betting stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (opens minimized when you sign in), **Get updates automatically** and **Remove all my data**.
+- **Settings** (⚙️, top right): the question viewers see, the two answers for a Win or lose bet (Win and Lose unless you change them, up to 25 characters), how long betting stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (opens minimized when you sign in), **Get updates automatically** and **Remove all my data**.
 - **Updates:** once a day the app checks for a new version and downloads it in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. If the new version doesn't start, the app puts the old one back.
 - **Already running your own prediction?** The app leaves that game alone and picks up again next game.
 
@@ -86,10 +86,11 @@ core/src/           the bot, with no window (crate auto-predictions-core)
 native/src/         the window (crate auto-predictions)
   main.rs           starts the bot on its own thread and opens the window
   screens.rs        setup, sign-in code, main screen, Settings, Next game, overlay
-  ticker.rs         the live bet: rolling digits, the chart, the rows
-  theme.rs          colors, type and fonts
+  board.rs          the scoreboard card: both sides, rolling numbers, the payout
+  emoji.rs          Twemoji pictures, and their greyed-out copies
+  theme.rs          colors, type (Bahnschrift, read from Windows) and gradients
   update.rs         daily update check and Restart to update (fastframe-update)
-native/assets/      Atkinson Hyperlegible Next, the icons (see THIRD-PARTY-NOTICES.md)
+native/assets/      Twemoji, the icons (see THIRD-PARTY-NOTICES.md)
                     and update-public-key.hex, the key releases are signed with
 native/packaging/   auto-predictions-portable.txt, shipped next to the .exe
 ```
@@ -124,4 +125,4 @@ Not affiliated with or endorsed by Twitch. The League client API is unofficial a
 
 ## License
 
-MIT. Icons from [Lucide](https://lucide.dev) (ISC); font Atkinson Hyperlegible Next (SIL OFL 1.1). See `native/THIRD-PARTY-NOTICES.md`.
+MIT. Emoji from [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0); icons from [Lucide](https://lucide.dev) (ISC). See `native/THIRD-PARTY-NOTICES.md`.

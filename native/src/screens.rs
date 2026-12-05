@@ -2,15 +2,15 @@
 //! main screen), the Settings and Next game pages, a toast, and the stream
 //! overlay window. Words and flow carried over from the Tauri app's web UI.
 
-use crate::theme::{self, body, bold, wash, BG, DIM, FAINT, GUTTER, L, M, ON_LIGHT, SPOT, TEXT, WARN, XL};
-use crate::ticker::{self, Model, Side, Ticker};
+use crate::board::{self, Board, Phase, Scoreboard, Side};
+use crate::emoji::Emoji;
+use crate::theme::{self, body, bold, wash, BG, DIM, FAINT, GUTTER, L, M, ON_LIGHT, TEXT, XL};
 use crate::update::Shown;
 use crate::{Bridge, Icon};
 use core_bot::app::{now, Action, LoginView, Snapshot};
 use core_bot::bot::HistoryEntry;
 use core_bot::store::{AppSettings, Bet, BET_N_MAX, BET_N_MIN};
-use core_bot::twitch::OutcomeTotal;
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Rect, Response, RichText, Sense, Shape, StrokeKind, Ui, UiBuilder, Vec2};
+use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Rect, Response, RichText, Sense, Ui, UiBuilder, Vec2};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,15 +39,15 @@ pub struct App {
     remove_armed: bool,
     /// The last kills and deaths counts picked, so switching back keeps them.
     last_n: (u8, u8),
-    ticker: Ticker,
-    sample: Ticker,
+    board: Scoreboard,
+    sample: Scoreboard,
     demo: Demo,
     hold_from: Option<f64>,
     hold_fired: bool,
     toast: Option<(String, f64)>,
     notice_id: u64,
     overlay: bool,
-    overlay_ticker: Ticker,
+    overlay_board: Scoreboard,
     chroma: bool,
     /// Answer labels being typed in Settings.
     label_edit: [String; 2],
@@ -105,15 +105,15 @@ impl App {
             disconnect_armed: false,
             remove_armed: false,
             last_n: BET_DEFAULT_N,
-            ticker: Ticker::default(),
-            sample: Ticker::default(),
+            board: Scoreboard::default(),
+            sample: Scoreboard::default(),
             demo: Demo::new(),
             hold_from: None,
             hold_fired: false,
             toast: None,
             notice_id: 0,
             overlay: false,
-            overlay_ticker: Ticker::default(),
+            overlay_board: Scoreboard::default(),
             chroma: false,
             label_edit: [String::new(), String::new()],
             autostart: Arc::new(Mutex::new(None)),
@@ -171,7 +171,7 @@ impl App {
             Shown::Elsewhere { version, url } => {
                 para(ui, &format!("Version {version} is out. This copy can't update itself."), DIM);
                 ui.add_space(8.0);
-                if pill(ui, "Download", Some((Icon::ExternalLink, true)), Kind::Quiet, true, false).clicked() {
+                if pill(ui, "Download", Some((Mark::Icon(Icon::ExternalLink), true)), Kind::Quiet, true, false).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
             }
@@ -300,6 +300,7 @@ impl eframe::App for App {
 impl App {
     fn window(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let full = ui.max_rect();
+        ui.painter().add(theme::vertical(full, BG, theme::BG_LOW));
         let header = Rect::from_min_size(full.min, vec2(full.width(), HEADER));
         // Before the header's buttons, so they keep their clicks.
         fastframe_titlebar::drag(ui, header);
@@ -313,21 +314,20 @@ impl App {
             self.close_page();
         }
 
+        // Words only off the main screen, where the card says it all.
         let crumb = match (self.page, &snap.login, snap.onboarded) {
-            (Page::Settings, ..) => "Settings".to_owned(),
-            (Page::Bet, ..) => "Next game".to_owned(),
-            (_, Some(_), _) => "Approve on Twitch".to_owned(),
-            (_, None, false) => "Setup".to_owned(),
-            _ => status(snap).title,
+            (Page::Settings, ..) => "Settings",
+            (Page::Bet, ..) => "Next game",
+            (_, Some(_), _) => "Approve on Twitch",
+            _ => "",
         };
-        self.header(ui, header, snap, &crumb);
-        theme::rule(ui.painter(), header.bottom(), full.left(), full.right());
+        self.header(ui, header, snap, crumb);
 
-        let body_rect = Rect::from_min_max(pos2(full.left(), header.bottom() + 1.0), full.max);
+        let body_rect = Rect::from_min_max(pos2(full.left(), header.bottom()), full.max);
         ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::NONE
-                    .inner_margin(egui::Margin { left: GUTTER as i8, right: GUTTER as i8, top: 24, bottom: 32 })
+                    .inner_margin(egui::Margin { left: GUTTER as i8, right: GUTTER as i8, top: 8, bottom: 32 })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         match (self.page, &snap.login) {
@@ -360,38 +360,30 @@ impl App {
                 self.close_page();
             }
         } else {
-            paint_icon(ui, Icon::Dices, pos2(x + 16.0, y), 20.0, TEXT);
+            Emoji::Slot.paint_at(ui, pos2(x + 16.0, y), 30.0, false);
         }
         x += 40.0;
 
-        // Right end: Settings and the overlay, beside the caption buttons.
+        // Right end: the overlay and Settings, beside the caption buttons.
         let mut rx = r.right() - fp.right - 8.0;
         let home = self.page == Page::Home && snap.onboarded && snap.login.is_none();
         if home {
-            rx -= 32.0;
-            let b = Rect::from_min_size(pos2(rx, y - 16.0), Vec2::splat(32.0));
-            if icon_button(ui, b, "settings", Icon::Settings, "Settings").clicked() {
+            rx -= 40.0;
+            let b = Rect::from_min_size(pos2(rx, y - 20.0), Vec2::splat(40.0));
+            if emoji_button(ui, b, "settings", Emoji::Gear, "Settings", false).clicked() {
                 self.open_page(Page::Settings, snap);
             }
-            rx -= 36.0;
-            let b = Rect::from_min_size(pos2(rx, y - 16.0), Vec2::splat(32.0));
+            rx -= 44.0;
+            let b = Rect::from_min_size(pos2(rx, y - 20.0), Vec2::splat(40.0));
             let tip = if self.overlay { "Close the stream overlay" } else { "Open the stream overlay" };
-            if icon_button(ui, b, "overlay", Icon::Overlay, tip).clicked() {
+            if emoji_button(ui, b, "overlay", Emoji::Tv, tip, self.overlay).clicked() {
                 self.overlay = !self.overlay;
             }
         }
 
-        // The name, then where you are; the name gives way on narrow windows.
-        let p = ui.painter();
-        let room = rx - x - 8.0;
-        let name_w = p.layout_no_wrap("Auto Predictions".into(), bold(M), TEXT).size().x;
-        let crumb_g = p.layout_no_wrap(crumb.to_owned(), body(M), FAINT);
-        if self.page == Page::Home && name_w + 12.0 + crumb_g.size().x <= room {
-            let t = p.text(pos2(x, y), Align2::LEFT_CENTER, "Auto Predictions", bold(M), TEXT);
-            p.galley(pos2(t.right() + 12.0, y - crumb_g.size().y / 2.0), crumb_g, FAINT);
-        } else if self.page != Page::Home || name_w <= room {
-            let (text, font, color) = if self.page == Page::Home { ("Auto Predictions", bold(M), TEXT) } else { (crumb, bold(M), TEXT) };
-            p.text(pos2(x, y), Align2::LEFT_CENTER, text, font, color);
+        if !crumb.is_empty() {
+            let p = ui.painter().with_clip_rect(Rect::from_min_max(pos2(x, r.top()), pos2(rx - 8.0, r.bottom())));
+            p.text(pos2(x, y), Align2::LEFT_CENTER, crumb, bold(M), TEXT);
         }
     }
 }
@@ -415,27 +407,14 @@ impl App {
             }
             ui.ctx().request_repaint_after(Duration::from_secs_f64((2.0 - (t - self.demo.last)).max(0.05)));
         }
-        let spot = ui.painter().add(Shape::Noop);
-        let top = ui.cursor().top();
-        ui.add_space(20.0);
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        let p = ui.painter();
-        p.text(row.left_center(), Align2::LEFT_CENTER, "Will I win this game?", bold(M), TEXT);
-        let tag = p.layout_no_wrap("Sample".into(), body(M), FAINT);
-        let tag_rect = Rect::from_min_size(pos2(row.right() - tag.size().x - 20.0, row.center().y - 14.0), vec2(tag.size().x + 20.0, 28.0));
-        p.rect_stroke(tag_rect, CornerRadius::same(14), theme::hairline(), StrokeKind::Inside);
-        p.galley(tag_rect.center() - tag.size() / 2.0, tag, FAINT);
+        let b = self.demo.board();
+        let rect = card_rect(ui, 0.78);
+        self.sample.show(ui, rect, &b);
         ui.add_space(16.0);
-        let m = self.demo.model();
-        self.sample.show(ui, &m, 120.0, GUTTER, false);
-        ui.add_space(24.0);
-        let lit = Rect::from_min_max(pos2(ui.max_rect().left() - GUTTER, top), pos2(ui.max_rect().right() + GUTTER, ui.cursor().top()));
-        ui.painter().set(spot, gradient(lit, SPOT, BG));
-        ui.add_space(8.0);
 
         let tw = &snap.twitch;
         let sub = if tw.connected { format!("Signed in as {}", tw.login) } else { "For Affiliates and Partners".into() };
-        let row = step_row(ui, Icon::Twitch, "Connect Twitch", &sub);
+        let row = step_row(ui, Mark::Icon(Icon::Twitch), "Connect Twitch", &sub);
         if tw.connected {
             done_mark(ui, row, "Connected", true);
         } else if pill_in(ui, row, "connect", "Connect", Kind::Quiet).clicked() {
@@ -443,7 +422,7 @@ impl App {
         }
         rule_here(ui);
         let sub = if snap.league_connected { "Client found" } else { "Detected when it opens" };
-        let row = step_row(ui, Icon::Gamepad, "Open League", sub);
+        let row = step_row(ui, Mark::Emoji(Emoji::Game), "Open League", sub);
         done_mark(ui, row, if snap.league_connected { "Found" } else { "Not open" }, snap.league_connected);
 
         ui.add_space(24.0);
@@ -483,7 +462,7 @@ impl App {
         ui.add_space(32.0);
         let url = login.verification_uri.clone();
         let safe = ["https://www.twitch.tv/", "https://twitch.tv/", "https://id.twitch.tv/"].iter().any(|p| url.starts_with(p));
-        if pill(ui, "Open Twitch", Some((Icon::ExternalLink, false)), Kind::Primary, safe, true).clicked() {
+        if pill(ui, "Open Twitch", Some((Mark::Icon(Icon::ExternalLink), false)), Kind::Primary, safe, true).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
         ui.add_space(8.0);
@@ -495,52 +474,73 @@ impl App {
 
 // ----------------------------------------------------------------- main ---
 
-/// One status per state: icon, words, and what else shows (app.js statusModel).
+/// What the app is doing, when no bet is on the card: the card's pill word,
+/// a line under it, and what else shows.
 struct Status {
-    icon: Icon,
-    title: String,
-    sub: String,
-    warn: bool,
-    countdown: bool,
+    word: &'static str,
+    note: Option<String>,
     action: bool,
     resume: bool,
-    bet: bool,
-    refund: bool,
+    /// A prediction is open, locked or being checked.
+    live: bool,
 }
 
 fn status(snap: &Snapshot) -> Status {
     let p = &snap.prediction;
-    let s = |icon, title: &str, sub: String| Status { icon, title: title.into(), sub, warn: false, countdown: false, action: false, resume: false, bet: false, refund: false };
+    let s = |word, note: Option<String>| Status { word, note, action: false, resume: false, live: false };
     if snap.twitch.expired {
-        return Status { warn: true, action: true, ..s(Icon::CircleAlert, "Reconnect Twitch", "Twitch signed you out".into()) };
+        return Status { action: true, ..s("Signed out", Some("Twitch signed you out".into())) };
     }
     if !snap.league_connected {
-        return s(Icon::Gamepad, "Open League", "It connects automatically".into());
+        return s("Open League", None);
     }
     if snap.settings.paused && matches!(p.state, "idle" | "skipped") {
-        return Status { resume: true, ..s(Icon::Pause, "Paused", "No predictions until you resume".into()) };
+        return Status { resume: true, ..s("Paused", None) };
     }
-    let stat = ticker::is_stat(p.title.as_deref());
-    let [first, second] = ticker::labels(p);
-    let has = p.outcomes.is_some();
-    let reason = |fallback: &str| p.reason.clone().unwrap_or_else(|| fallback.into());
     match p.state {
-        "open" => Status {
-            countdown: true,
-            bet: true,
-            refund: true,
-            ..s(Icon::Radio, "Betting open", p.queue.clone().unwrap_or_else(|| "Chat is betting now".into()))
-        },
-        "locked" => Status { bet: true, refund: true, ..s(Icon::Lock, "Bets locked", "Pays out when the game ends".into()) },
-        "awaiting" => Status { bet: true, refund: true, ..s(Icon::Hourglass, "Checking result", "Reading the end-of-game screen".into()) },
-        "won" if stat => Status { bet: has, ..s(Icon::Check, "It happened", paid_line(p.outcomes.as_deref(), &first)) },
-        "won" => Status { bet: has, ..s(Icon::Trophy, "You won", paid_line(p.outcomes.as_deref(), &first)) },
-        "lost" if stat => Status { bet: has, ..s(Icon::X, "It didn't happen", paid_line(p.outcomes.as_deref(), &second)) },
-        "lost" => Status { bet: has, ..s(Icon::Skull, "You lost", paid_line(p.outcomes.as_deref(), &second)) },
-        "refunded" => Status { bet: has, ..s(Icon::Undo, "Refunded", reason("Everyone got their points back")) },
-        "skipped" => s(Icon::Ban, "Skipped this game", reason("This mode is off in Settings")),
-        "manual" => Status { warn: true, ..s(Icon::CircleAlert, "Your own prediction is up", "End it on Twitch to resume".into()) },
-        _ => s(Icon::CircleCheck, "Ready", "Opens a prediction at champ select".into()),
+        "open" | "locked" | "awaiting" => Status { live: true, ..s("", None) },
+        "won" | "lost" => s("", None),
+        "refunded" => s("", p.reason.clone()),
+        "skipped" => s("Skipped", Some(p.reason.clone().unwrap_or_else(|| "This mode is off in Settings".into()))),
+        "manual" => s("Your own bet", Some("End it on Twitch to resume".into())),
+        _ => s("Ready", None),
+    }
+}
+
+/// The card for the snapshot: the live bet, or the next one waiting.
+fn board_of(snap: &Snapshot) -> Board {
+    let p = &snap.prediction;
+    let st = status(snap);
+    let phase = match p.state {
+        "open" => {
+            let secs_left = p.closes_at.map_or(0, |c| ((c as f64 / 1000.0) - now()).max(0.0).ceil() as u64);
+            Phase::Open { secs_left }
+        }
+        "locked" => Phase::Locked,
+        "awaiting" => Phase::Checking,
+        "won" => Phase::Final { first_won: true },
+        "lost" => Phase::Final { first_won: false },
+        "refunded" => Phase::Refunded,
+        _ => Phase::Idle,
+    };
+    let (kind, n) = if phase == Phase::Idle {
+        match snap.settings.bet {
+            Bet::Win => (board::Kind::Win, None),
+            Bet::Kills { n } => (board::Kind::Kills, Some(u32::from(n))),
+            Bet::Deaths { n } => (board::Kind::Deaths, Some(u32::from(n))),
+        }
+    } else {
+        board::kind_of(p.title.as_deref())
+    };
+    let idle = phase == Phase::Idle;
+    Board {
+        kind,
+        n,
+        sides: if idle { None } else { board::sides(p) },
+        stat: p.stat,
+        word: st.word.into(),
+        note: st.note,
+        phase,
     }
 }
 
@@ -554,22 +554,6 @@ fn bug_details() -> String {
     format!("Auto Predictions for League {}\n\nRecent log:\n{}", env!("CARGO_PKG_VERSION"), core_bot::log::tail(40))
 }
 
-/// The result's second line. Twitch's totals can be missing (a failed
-/// read), which is different from zero people picking the winning side.
-fn paid_line(outcomes: Option<&[OutcomeTotal]>, side: &str) -> String {
-    let Some(o) = outcomes.and_then(|o| o.iter().find(|o| o.title.eq_ignore_ascii_case(side))) else {
-        return format!("Paid everyone who picked {side}");
-    };
-    match o.users {
-        0 => format!("Nobody picked {side}"),
-        n => format!("Paid {} who picked {side}", plural(n, "viewer", "viewers")),
-    }
-}
-
-fn plural(n: u64, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
-
 fn bet_short(b: &Bet) -> String {
     match b {
         Bet::Win => "Win or lose".into(),
@@ -581,76 +565,60 @@ fn bet_short(b: &Bet) -> String {
 impl App {
     fn main_screen(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let st = status(snap);
-        let p = &snap.prediction;
+        let b = board_of(snap);
+        if matches!(b.phase, Phase::Open { .. }) {
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let rect = card_rect(ui, 1.0);
+        self.board.show(ui, rect, &b);
+        ui.add_space(16.0);
 
-        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-        paint_icon(ui, st.icon, pos2(row.left() + 10.0, row.top() + 14.0), 20.0, if st.warn { WARN } else { TEXT });
-        let painter = ui.painter().clone();
-        painter.text(pos2(row.left() + 36.0, row.top() + 14.0), Align2::LEFT_CENTER, &st.title, bold(L), TEXT);
-        painter.text(pos2(row.left() + 36.0, row.top() + 42.0), Align2::LEFT_CENTER, &st.sub, body(M), DIM);
-        if st.countdown
-            && let Some(closes) = p.closes_at {
-                let left = ((closes as f64 / 1000.0) - now()).max(0.0).ceil() as u64;
-                let txt = format!("{}:{:02}", left / 60, left % 60);
-                painter.text(pos2(row.right(), row.top() + 14.0), Align2::RIGHT_CENTER, txt, bold(L), TEXT);
-                painter.text(pos2(row.right(), row.top() + 42.0), Align2::RIGHT_CENTER, "left to bet", body(M), FAINT);
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
-            }
-        if st.action && pill_in(ui, row, "reconnect", "Reconnect", Kind::Primary).clicked() {
+        // The one thing to do, when there is one.
+        if st.action && pill(ui, "Reconnect Twitch", Some((Mark::Icon(Icon::Twitch), false)), Kind::Primary, true, true).clicked() {
             self.bridge.send(Action::StartTwitchLogin);
         }
-        if st.resume && pill_in(ui, row, "resume", "Resume", Kind::Primary).clicked() {
+        if st.resume && pill(ui, "Resume", None, Kind::Primary, true, true).clicked() {
             self.set_paused(snap, false);
         }
-
-        ui.add_space(16.0);
-        let label = format!("Next game · {}", bet_short(&snap.settings.bet));
-        let paused = snap.settings.paused;
-        ui.horizontal(|ui| {
-            if pill(ui, &label, Some((Icon::ChevronRight, true)), Kind::Quiet, true, false).clicked() {
-                self.open_page(Page::Bet, snap);
-            }
-            // Pausing stops the next prediction, never the one already open.
-            if !paused && pill(ui, "Pause", Some((Icon::Pause, false)), Kind::Quiet, true, false).on_hover_text("No predictions until you resume").clicked() {
-                self.set_paused(snap, true);
-            }
-        });
-        self.update_row(ui, st.bet);
-
-        if st.bet
-            && let Some(m) = ticker::model(p) {
-                ui.add_space(24.0);
-                rule_here(ui);
-                ui.add_space(24.0);
-                if let Some(q) = &p.title {
-                    label_strong(ui, q);
-                    ui.add_space(16.0);
-                }
-                self.ticker.show(ui, &m, 120.0, GUTTER, false);
-            }
-        if st.refund {
-            ui.add_space(16.0);
+        if st.live {
             self.hold_to_refund(ui);
         } else {
             self.hold_from = None;
         }
+        if st.action || st.resume || st.live {
+            ui.add_space(12.0);
+        }
 
-        ui.add_space(32.0);
-        rule_here(ui);
-        ui.add_space(24.0);
-        label_strong(ui, "Recent games");
-        ui.add_space(8.0);
-        if snap.history.is_empty() {
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
-            paint_icon(ui, Icon::Clock, pos2(row.left() + 10.0, row.center().y), 20.0, FAINT);
-            ui.painter().text(pos2(row.left() + 32.0, row.center().y), Align2::LEFT_CENTER, "Your games show up here", body(M), FAINT);
+        // The next game's bet, and Pause. Pausing stops the next prediction,
+        // never the one already open.
+        let emblem = match snap.settings.bet {
+            Bet::Win => Emoji::Trophy,
+            Bet::Kills { .. } => Emoji::Swords,
+            Bet::Deaths { .. } => Emoji::Headstone,
+        };
+        let label = bet_short(&snap.settings.bet);
+        let paused = snap.settings.paused;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let w = if paused { ui.available_width() } else { (ui.available_width() - 12.0) * 0.62 };
+            if pill_w(ui, w, &label, Some((Mark::Emoji(emblem), false)), Kind::Quiet).on_hover_text("Next game").clicked() {
+                self.open_page(Page::Bet, snap);
+            }
+            if !paused && pill_w(ui, ui.available_width(), "Pause", None, Kind::Quiet).on_hover_text("No predictions until you resume").clicked() {
+                self.set_paused(snap, true);
+            }
+        });
+        self.update_row(ui, st.live);
+
+        if !snap.history.is_empty() {
+            ui.add_space(28.0);
+            label_strong(ui, "Recent games");
+            ui.add_space(8.0);
         }
         let now_ms = now() * 1000.0;
-        for (i, g) in snap.history.iter().take(20).enumerate() {
-            if i > 0 {
-                rule_here(ui);
-            }
+        for g in snap.history.iter().take(20) {
             history_row(ui, g, now_ms);
+            ui.add_space(8.0);
         }
     }
 
@@ -674,36 +642,42 @@ impl App {
         if self.hold_from.is_some() {
             ui.ctx().request_repaint();
         }
-        let text = if self.hold_from.is_some() { "Keep holding" } else { "Hold to refund everyone" };
-        paint_pill(ui, rect, &resp, text, Some((Icon::Undo, false)), Kind::Quiet, true, progress);
+        let text = if self.hold_from.is_some() { "Keep holding" } else { "Hold to refund" };
+        paint_pill(ui, rect, &resp, text, Some((Mark::Emoji(Emoji::Refund), false)), Kind::Quiet, true, progress);
     }
 }
 
+/// A past game: its result as an emblem, what it was, and the points.
 fn history_row(ui: &mut Ui, g: &HistoryEntry, now_ms: f64) {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-    let mut word = match g.result.as_str() {
-        "win" => "Won",
-        "loss" => "Lost",
-        _ => "Refunded",
+    let stat = g.question.is_some();
+    let (emblem, word) = match (g.result.as_str(), stat) {
+        ("win", false) => (Emoji::Trophy, "Won"),
+        ("loss", false) => (Emoji::Skull, "Lost"),
+        ("win", true) => (Emoji::Check, "Yes"),
+        ("loss", true) => (Emoji::Cross, "No"),
+        _ => (Emoji::Refund, "Refunded"),
     };
-    if g.question.is_some() && g.result != "refund" {
-        word = if g.result == "win" { "Yes" } else { "No" };
-    }
     let ago = time_ago(now_ms - g.at as f64);
-    let parts = [Some(word), g.question.as_ref().map(|_| g.queue.as_str()), g.note.as_deref(), Some(ago.as_str())];
+    let parts = [g.question.as_ref().map(|_| g.queue.as_str()), g.note.as_deref(), Some(ago.as_str())];
     let detail = parts.iter().flatten().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
     let what = g.question.as_deref().unwrap_or(&g.queue);
+    theme::glass(ui.painter(), row, 0.8);
+    let summary = format!("{word}. {what}. {detail}");
+    ui.interact(row, ui.scope_id().with(("game", g.at)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &summary));
+    emblem.paint_at(ui, pos2(row.left() + 36.0, row.center().y), 32.0, false);
     let p = ui.painter().clone();
-    let mut right = row.right();
+    let mut right = row.right() - 20.0;
     if let Some(pts) = g.points.filter(|&n| n > 0) {
-        let r = p.text(pos2(right, row.center().y), Align2::RIGHT_CENTER, ticker::compact(pts), body(M), DIM);
-        paint_icon(ui, Icon::Coins, pos2(r.left() - 14.0, row.center().y), 16.0, DIM);
-        right = r.left() - 32.0;
+        let r = p.text(pos2(right, row.center().y), Align2::RIGHT_CENTER, board::compact(pts), theme::display(22.0), TEXT);
+        Emoji::Coin.paint_at(ui, pos2(r.left() - 16.0, row.center().y), 22.0, false);
+        right = r.left() - 36.0;
     }
-    let clip = Rect::from_min_max(row.min, pos2(right, row.bottom()));
+    let left = row.left() + 64.0;
+    let clip = Rect::from_min_max(pos2(left, row.top()), pos2(right, row.bottom()));
     let p = p.with_clip_rect(clip.intersect(p.clip_rect()));
-    p.text(pos2(row.left(), row.center().y - 12.0), Align2::LEFT_CENTER, what, body(M), TEXT);
-    p.text(pos2(row.left(), row.center().y + 12.0), Align2::LEFT_CENTER, detail, body(M), DIM);
+    p.text(pos2(left, row.center().y - 11.0), Align2::LEFT_CENTER, what, bold(M), TEXT);
+    p.text(pos2(left, row.center().y + 11.0), Align2::LEFT_CENTER, detail, body(14.0), DIM);
 }
 
 fn time_ago(ms: f64) -> String {
@@ -849,7 +823,7 @@ impl App {
         label_strong(ui, "Your data");
         ui.add_space(8.0);
         // Chat's points are on the line while a prediction is open.
-        let live = status(snap).refund;
+        let live = status(snap).live;
         let note = if live {
             "Refund or finish this prediction first."
         } else {
@@ -875,7 +849,7 @@ impl App {
         para(ui, "Found a bug? Copy the details, then send them with what happened.", FAINT);
         ui.add_space(16.0);
         ui.horizontal(|ui| {
-            if pill(ui, "Report a bug", Some((Icon::ChevronRight, true)), Kind::Quiet, true, false).clicked() {
+            if pill(ui, "Report a bug", Some((Mark::Icon(Icon::ChevronRight), true)), Kind::Quiet, true, false).clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(BUG_REPORTS));
             }
             if pill(ui, "Copy details", None, Kind::Quiet, true, false).clicked() {
@@ -970,14 +944,14 @@ impl App {
         if !self.overlay {
             return;
         }
-        let model = ticker::model(&snap.prediction);
-        let (ticker, chroma, open) = (&mut self.overlay_ticker, &mut self.chroma, &mut self.overlay);
+        let b = board_of(snap);
+        let (board, chroma, open) = (&mut self.overlay_board, &mut self.chroma, &mut self.overlay);
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("prediction-overlay"),
             egui::ViewportBuilder::default()
                 .with_title("Prediction overlay")
-                .with_inner_size([380.0, 330.0])
-                .with_min_inner_size([260.0, 200.0]),
+                .with_inner_size([388.0, 520.0])
+                .with_min_inner_size([194.0, 260.0]),
             |ui, _class| {
                 if ui.input(|i| i.viewport().close_requested()) {
                     *open = false;
@@ -985,12 +959,13 @@ impl App {
                 if ui.input(|i| i.key_pressed(Key::G)) {
                     *chroma = !*chroma;
                 }
-                let fill = if *chroma { Color32::from_rgb(0, 255, 0) } else { BG };
-                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill).inner_margin(16)).show(ui, |ui| match &model {
-                    Some(m) => ticker.show(ui, m, 100.0, 16.0, true),
-                    None => {
-                        ui.label(RichText::new("No prediction right now").font(body(M)).color(FAINT));
-                    }
+                if matches!(b.phase, Phase::Open { .. }) {
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
+                let fill = if *chroma { Color32::from_rgb(0, 255, 0) } else { theme::BG_LOW };
+                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
+                    let rect = ui.max_rect();
+                    board.show(ui, rect, &b);
                 });
             },
         );
@@ -999,12 +974,12 @@ impl App {
 
 // ------------------------------------------------------------- the demo ---
 
-/// The setup screen's sample bet: a random walk.
+/// The setup screen's sample bet: a random walk, a step every 2 s.
 struct Demo {
     share: f32,
-    series: Vec<f32>,
     first: Side,
     second: Side,
+    secs_left: u64,
     seed: u64,
     last: f64,
 }
@@ -1014,9 +989,9 @@ impl Demo {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e37_79b9, |d| d.as_nanos() as u64) | 1;
         let mut d = Self {
             share: 56.0,
-            series: Vec::new(),
             first: Side { label: "Win".into(), users: 12, points: 11_800 },
             second: Side { label: "Lose".into(), users: 9, points: 8_200 },
+            secs_left: 120,
             seed,
             last: f64::NEG_INFINITY,
         };
@@ -1038,19 +1013,24 @@ impl Demo {
 
     fn step(&mut self) {
         self.share = (self.share + (self.random() - 0.45) * 9.0).clamp(30.0, 80.0);
-        self.series.push((self.share * 10.0).round() / 10.0);
-        if self.series.len() > 20 {
-            self.series.remove(0);
-        }
         let total = self.first.points + self.second.points + (200.0 + self.random() * 800.0).round() as u64;
         self.first.points = (total as f32 * self.share / 100.0).round() as u64;
         self.second.points = total - self.first.points;
         self.first.users += u64::from(self.random() < 0.5);
         self.second.users += u64::from(self.random() < 0.4);
+        self.secs_left = if self.secs_left <= 2 { 120 } else { self.secs_left - 2 };
     }
 
-    fn model(&self) -> Model {
-        Model { open: true, result: None, first: self.first.clone(), second: self.second.clone(), series: self.series.clone() }
+    fn board(&self) -> Board {
+        Board {
+            kind: board::Kind::Win,
+            n: None,
+            phase: Phase::Open { secs_left: self.secs_left },
+            sides: Some([self.first.clone(), self.second.clone()]),
+            stat: None,
+            word: String::new(),
+            note: None,
+        }
     }
 }
 
@@ -1082,15 +1062,42 @@ fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, tint: Color32)
     icon.image(tint, size).paint_at(ui, Rect::from_center_size(center, Vec2::splat(size)));
 }
 
-fn gradient(rect: Rect, top: Color32, bottom: Color32) -> Shape {
-    let mut m = egui::Mesh::default();
-    m.colored_vertex(rect.left_top(), top);
-    m.colored_vertex(rect.right_top(), top);
-    m.colored_vertex(rect.right_bottom(), bottom);
-    m.colored_vertex(rect.left_bottom(), bottom);
-    m.add_triangle(0, 1, 2);
-    m.add_triangle(0, 2, 3);
-    Shape::mesh(m)
+/// The scoreboard's place: the full width at its 388 x 520 shape, `scale`
+/// of the width.
+fn card_rect(ui: &mut Ui, scale: f32) -> Rect {
+    let w = ui.available_width() * scale;
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), w * 520.0 / 388.0), Sense::hover());
+    Rect::from_center_size(row.center(), vec2(w, row.height()))
+}
+
+/// A Lucide outline or a Twemoji picture.
+#[derive(Clone, Copy)]
+enum Mark {
+    Icon(Icon),
+    Emoji(Emoji),
+}
+
+impl Mark {
+    fn paint(self, ui: &Ui, center: egui::Pos2, tint: Color32) {
+        match self {
+            Mark::Icon(i) => paint_icon(ui, i, center, 20.0, tint),
+            Mark::Emoji(e) => e.paint_at(ui, center, 24.0, false),
+        }
+    }
+}
+
+/// An emoji button for the header; `on` keeps it lit.
+fn emoji_button(ui: &mut Ui, rect: Rect, id: &str, emoji: Emoji, tip: &str, on: bool) -> Response {
+    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tip));
+    if resp.hovered() || on {
+        ui.painter().rect_filled(rect, CornerRadius::same(12), wash(if on { 0.14 } else { 0.08 }));
+    }
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    emoji.paint_at(ui, rect.center(), 24.0, false);
+    resp.on_hover_text(tip)
 }
 
 fn icon_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str) -> Response {
@@ -1105,7 +1112,7 @@ fn icon_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str) -> Resp
 }
 
 /// An icon, before the label or (`true`) after it.
-type PillIcon = Option<(Icon, bool)>;
+type PillIcon = Option<(Mark, bool)>;
 
 fn pill_size(ui: &Ui, text: &str, icon: bool) -> Vec2 {
     let w = ui.painter().layout_no_wrap(text.to_owned(), bold(M), TEXT).size().x;
@@ -1119,6 +1126,13 @@ fn pill(ui: &mut Ui, text: &str, icon: PillIcon, kind: Kind, enabled: bool, full
     }
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     paint_pill(ui, rect, &resp, text, icon, kind, enabled, 0.0);
+    resp
+}
+
+/// A pill `w` wide.
+fn pill_w(ui: &mut Ui, w: f32, text: &str, icon: PillIcon, kind: Kind) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, BTN_H), Sense::click());
+    paint_pill(ui, rect, &resp, text, icon, kind, true, 0.0);
     resp
 }
 
@@ -1155,13 +1169,13 @@ fn paint_pill(ui: &Ui, rect: Rect, resp: &Response, text: &str, icon: PillIcon, 
     let y = rect.center().y;
     match icon {
         Some((i, false)) => {
-            paint_icon(ui, i, pos2(x0 + 10.0, y), 20.0, ink);
+            i.paint(ui, pos2(x0 + 10.0, y), ink);
             p.galley(pos2(x0 + iw, y - galley.size().y / 2.0), galley, ink);
         }
         Some((i, true)) => {
             let w = galley.size().x;
             p.galley(pos2(x0, y - galley.size().y / 2.0), galley, ink);
-            paint_icon(ui, i, pos2(x0 + w + 18.0, y), 20.0, ink);
+            i.paint(ui, pos2(x0 + w + 18.0, y), ink);
         }
         None => p.galley(pos2(x0, y - galley.size().y / 2.0), galley, ink),
     }
@@ -1172,10 +1186,10 @@ fn paint_pill(ui: &Ui, rect: Rect, resp: &Response, text: &str, icon: PillIcon, 
 
 /// A setup step: icon, title and a line under it. Returns the row, for what
 /// goes at its right end.
-fn step_row(ui: &mut Ui, icon: Icon, title: &str, sub: &str) -> Rect {
+fn step_row(ui: &mut Ui, icon: Mark, title: &str, sub: &str) -> Rect {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 80.0), Sense::hover());
     let y = row.center().y;
-    paint_icon(ui, icon, pos2(row.left() + 10.0, y - 12.0), 20.0, TEXT);
+    icon.paint(ui, pos2(row.left() + 10.0, y - 12.0), TEXT);
     let p = ui.painter();
     p.text(pos2(row.left() + 36.0, y - 12.0), Align2::LEFT_CENTER, title, bold(M), TEXT);
     p.text(pos2(row.left() + 36.0, y + 12.0), Align2::LEFT_CENTER, sub, body(M), DIM);
@@ -1263,25 +1277,4 @@ fn stepper(ui: &mut Ui, n: u8, unit: &str) -> Option<u8> {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     ui.painter().text(r.center(), Align2::CENTER_CENTER, unit, body(M), FAINT);
     next
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn totals(win: u64, lose: u64) -> Vec<OutcomeTotal> {
-        vec![
-            OutcomeTotal { title: "Win".into(), users: win, points: win * 100 },
-            OutcomeTotal { title: "Lose".into(), users: lose, points: lose * 100 },
-        ]
-    }
-
-    #[test]
-    fn the_result_line_never_claims_a_payout_nobody_got() {
-        assert_eq!(paid_line(Some(&totals(0, 7)), "Win"), "Nobody picked Win");
-        assert_eq!(paid_line(Some(&totals(3, 0)), "Win"), "Paid 3 viewers who picked Win");
-        assert_eq!(paid_line(Some(&totals(1, 0)), "Win"), "Paid 1 viewer who picked Win");
-        // Totals never arrived: say nothing we can't back up with a count.
-        assert_eq!(paid_line(None, "Lose"), "Paid everyone who picked Lose");
-    }
 }
