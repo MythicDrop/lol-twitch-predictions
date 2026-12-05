@@ -1,6 +1,6 @@
 [package]
 name = "auto-predictions"
-version = "0.3.0"
+version = "0.4.0"
 description = "Automatic Twitch Channel Points predictions for League of Legends streams"
 license = "MIT"
 edition = "2024"
