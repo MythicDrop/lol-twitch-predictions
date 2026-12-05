@@ -30,7 +30,7 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 
 - **Other questions.** Ask "Will I get 10+ kills?" or "Will I die 5+ times?" instead, or pick **Surprise** for a random question each game.
 - **A stream overlay.** A live meter of how chat is voting, see-through around the edges, ready for OBS.
-- **Your colours and icons.** Pick a palette, or swap any icon for an emoji.
+- **Your colours and icons.** Pick one of six palettes or your own card and side colours, and swap any icon for an emoji.
 - **Stays out of the way.** It runs at low priority so League always comes first, idles at about half a percent of one CPU core, and lives in the notification area by the clock.
 - **Free, with the source code public.** No account, no server, no ads.
 
@@ -72,9 +72,9 @@ Don't minimize the overlay window while OBS captures it. When no prediction is c
 - **Skip one game.** In **Next game**, click **Skip just the next game**. Predictions come back by themselves after it, and a dodge doesn't use it up.
 - **Refund.** Press and hold **Hold to refund** for about a second. Holding prevents accidental refunds mid-game.
 - **Recent games.** The main screen lists the last week of games, grouped by stream, with how each went and how many points chat put in.
-- **Close the window.** The app keeps running in the notification area (the 🏆 by the clock). Click the trophy to bring the window back, or right-click it and choose **Quit**.
+- **Close the window.** The app keeps running in the notification area (the 🔮 by the clock). Click the crystal ball to bring the window back, or right-click it and choose **Quit**.
 - **Settings** (⚙️, top right):
-  - **Colors**: Neutral, Pastel, or Custom.
+  - **Colors**: Neutral, Pastel, Midnight, Forest, Royal, Ember, or Custom, where you pick the card's colour and each side's.
   - **Icons**: click a box, press **Win + .** and pick any emoji.
   - **Question and answers**: the question viewers see, the answer names (up to 25 characters), and how long voting stays open.
   - **Games**: which queues get predictions. ARAM and custom games are off by default. Bot games, TFT and Arena never get one.
@@ -154,7 +154,7 @@ The app checks once a day and downloads new versions in the background. It insta
 
 ### How do I uninstall?
 
-In **Settings → Your data**, click **Remove all my data**, then click it again to confirm. That signs out of Twitch, turns off Start with Windows and deletes the app's settings. Then quit the app (right-click the 🏆 → **Quit**) and delete its folder.
+In **Settings → Your data**, click **Remove all my data**, then click it again to confirm. That signs out of Twitch, turns off Start with Windows and deletes the app's settings. Then quit the app (right-click the 🔮 → **Quit**) and delete its folder.
 
 ## Privacy
 
@@ -197,7 +197,7 @@ native/src/         the window (crate auto-predictions)
   screens.rs        setup, sign-in code, main screen, Settings, Next game, overlay
   board.rs          the meter card: the dial, the badge, the pot and the vote tags
   emoji.rs          Twemoji pictures, Windows emoji defaults, and the icons you pick
-  theme.rs          the palettes (Neutral, Pastel, Custom), type (Bahnschrift, read from Windows)
+  theme.rs          the palettes (built-in, or one card colour and two sides), type (Bahnschrift, read from Windows)
   tray.rs           the notification-area icon and Windows notifications
   when.rs           local dates and times for Recent games
   update.rs         daily update check and Restart to update (fastframe-update)

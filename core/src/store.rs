@@ -125,7 +125,15 @@ pub enum Palette {
     Neutral,
     /// Periwinkle, mint and pink.
     Pastel,
-    /// Graphite, with each side's colour picked by the streamer.
+    /// Deep indigo, sky blue and orange.
+    Midnight,
+    /// Dark jade, amber and plum.
+    Forest,
+    /// Dark purple, lime and pink.
+    Royal,
+    /// Dark brown, amber and ruby.
+    Ember,
+    /// The card's colour and each side's colour picked by the streamer.
     Custom,
 }
 
@@ -135,11 +143,13 @@ pub struct Colors {
     pub palette: Palette,
     /// Custom's two side colours, first side first, as RGB.
     pub custom: [[u8; 3]; 2],
+    /// Custom's card colour, as RGB. The window around it follows.
+    pub card: [u8; 3],
 }
 
 impl Default for Colors {
     fn default() -> Self {
-        Self { palette: Palette::Neutral, custom: [[84, 150, 255], [236, 84, 84]] }
+        Self { palette: Palette::Neutral, custom: [[84, 150, 255], [236, 84, 84]], card: [0x25, 0x26, 0x2c] }
     }
 }
 
@@ -278,7 +288,10 @@ mod tests {
         assert_eq!(s.colors, Colors::default());
         assert_eq!(s.colors.palette, Palette::Neutral);
         let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"custom","custom":[[1,2,3],[4,5,6]]}}"#).expect("parses");
-        assert_eq!(s.colors, Colors { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]] });
+        // Saved before the card colour existed: it gets the default card.
+        assert_eq!(s.colors, Colors { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]], card: Colors::default().card });
+        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"ember","card":[9,8,7]}}"#).expect("parses");
+        assert_eq!((s.colors.palette, s.colors.card), (Palette::Ember, [9, 8, 7]));
     }
 
     #[test]

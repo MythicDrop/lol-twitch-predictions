@@ -1,6 +1,6 @@
 [package]
 name = "auto-predictions"
-version = "0.4.0"
+version = "0.4.1"
 description = "Automatic Twitch Channel Points predictions for League of Legends streams"
 license-file = "../LICENSE"
 edition = "2024"
@@ -29,6 +29,10 @@ fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 fastframe-notifications = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 # Encodes the notifications' logo; the version fastframe-notifications uses.
 png = "0.18"
+# Draws the app icon from Windows' own emoji font, the way egui draws colour
+# emoji; the versions and features egui's epaint already uses.
+skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
+vello_cpu = { version = "0.2.0", default-features = false, features = ["std", "u8_pipeline", "f32_pipeline"] }
 fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0", features = ["reqwest"] }
 # The updater's HTTP client: the same reqwest 0.12 and TLS as core, blocking
 # because the updater runs on its own thread.

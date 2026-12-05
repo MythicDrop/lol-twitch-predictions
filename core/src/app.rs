@@ -403,7 +403,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let shared: Shared = Arc::new(Mutex::new(Core::load(dir.clone())));
         let changed: Changed = Arc::new(|| {});
-        let colors = crate::store::Colors { palette: crate::store::Palette::Custom, custom: [[255, 170, 40], [60, 200, 255]] };
+        let colors = crate::store::Colors { palette: crate::store::Palette::Custom, custom: [[255, 170, 40], [60, 200, 255]], card: [10, 40, 30] };
         let icons = crate::store::Icons { win: "🦀".into(), ..Default::default() };
         let next = AppSettings { colors, icons: icons.clone(), ..AppSettings::default() };
 

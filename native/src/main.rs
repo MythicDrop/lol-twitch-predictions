@@ -146,6 +146,7 @@ fn main() -> eframe::Result {
         || eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title("Mythic Guess")
+                .with_icon(tray::window_icon())
                 .with_inner_size([420.0, 720.0])
                 .with_min_inner_size([360.0, 520.0])
                 .with_decorations(!fastframe_titlebar::enabled()),

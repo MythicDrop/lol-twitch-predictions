@@ -1,5 +1,6 @@
 //! The look: one card with a meter on a plain stage, in a palette picked in
-//! Settings (Neutral graphite by default, Pastel, or Custom side colours).
+//! Settings (Neutral graphite by default, Pastel, four more built on one
+//! card colour each, or Custom with the card and side colours picked).
 //! Bahnschrift for words and condensed Bahnschrift for numbers.
 
 use egui::epaint::text::{FontTweak, VariationCoords};
@@ -114,13 +115,57 @@ pub const PASTEL: Look = Look {
     ],
 };
 
+/// The darkest a card may be lit: white words stay readable on it.
+const CARD_LUMA_MAX: f32 = 0.22;
+
 impl Look {
     pub fn of(c: &core_bot::store::Colors) -> Self {
         use core_bot::store::Palette;
+        // Card colours and sides from Radix Colors' dark scales
+        // (github.com/radix-ui/colors, src/dark.ts): the card is a scale's
+        // step 3, each side a step 9.
+        let built = |card: u32, a: u32, b: u32| {
+            let c = rgb(card);
+            Look::around([c.r(), c.g(), c.b()], [Hue::of([(a >> 16) as u8, (a >> 8) as u8, a as u8]), Hue::of([(b >> 16) as u8, (b >> 8) as u8, b as u8])])
+        };
         match c.palette {
             Palette::Neutral => NEUTRAL,
             Palette::Pastel => PASTEL,
-            Palette::Custom => Look { sides: [Hue::of(c.custom[0]), Hue::of(c.custom[1])], ..NEUTRAL },
+            // iris 3; sky 9, orange 9
+            Palette::Midnight => built(0x202248, 0x7ce2fe, 0xf76b15),
+            // jade 3; amber 9, plum 9
+            Palette::Forest => built(0x0f2e22, 0xffc53d, 0xab4aba),
+            // purple 3; lime 9, pink 9
+            Palette::Royal => built(0x301c3b, 0xbdee63, 0xd6409f),
+            // orange 3; amber 9, ruby 9
+            Palette::Ember => built(0x331e0b, 0xffc53d, 0xe54666),
+            Palette::Custom => Look::around(c.card, [Hue::of(c.custom[0]), Hue::of(c.custom[1])]),
+        }
+    }
+
+    /// A whole look from one card colour: the window darker around it, the
+    /// pills and rings a touch lighter, in the same steps Neutral uses. A
+    /// card too light for white words is darkened until they read.
+    pub fn around(card: [u8; 3], sides: [Hue; 2]) -> Self {
+        let mut base = Color32::from_rgb(card[0], card[1], card[2]);
+        let luma = (0.2126 * base.r() as f32 + 0.7152 * base.g() as f32 + 0.0722 * base.b() as f32) / 255.0;
+        if luma > CARD_LUMA_MAX {
+            base = lerp_color(base, Color32::BLACK, 1.0 - CARD_LUMA_MAX / luma);
+        }
+        let dark = |t| lerp_color(base, Color32::BLACK, t);
+        let light = |t| lerp_color(base, Color32::WHITE, t);
+        Look {
+            page: [dark(0.38), dark(0.62)],
+            card: [base, dark(0.30)],
+            ring: light(0.023),
+            pill: light(0.046),
+            panel: dark(0.08),
+            dim: light(0.55),
+            sep: dark(0.22),
+            hub: light(0.037),
+            trail: light(0.30),
+            sides,
+            ..NEUTRAL
         }
     }
 }
@@ -155,7 +200,7 @@ pub fn display(size: f32) -> FontId {
 
 /// A font from Windows' own Fonts folder. Read, never bundled: Microsoft's
 /// licence doesn't allow redistributing these.
-fn system_font(file: &str) -> Option<Vec<u8>> {
+pub fn system_font(file: &str) -> Option<Vec<u8>> {
     let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
     std::fs::read(std::path::Path::new(&windir).join("Fonts").join(file)).ok()
 }

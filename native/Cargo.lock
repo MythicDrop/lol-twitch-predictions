@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "auto-predictions"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "auto-predictions-core",
  "eframe",
@@ -403,7 +403,9 @@ dependencies = [
  "fastframe-update",
  "png 0.18.1",
  "reqwest",
+ "skrifa",
  "tokio",
+ "vello_cpu",
  "windows-sys 0.61.2",
 ]
 

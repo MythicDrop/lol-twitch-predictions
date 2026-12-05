@@ -86,6 +86,8 @@ pub struct App {
     last_n: (u8, u8),
     board: Scoreboard,
     sample: Scoreboard,
+    /// The small card beside Custom's pickers.
+    custom_sample: Scoreboard,
     demo: Demo,
     /// The overlay shows the moving sample card, for placing it in OBS.
     /// Turns itself off when a real prediction starts.
@@ -177,6 +179,7 @@ impl App {
             last_n: BET_DEFAULT_N,
             board: Scoreboard::default(),
             sample: Scoreboard::default(),
+            custom_sample: Scoreboard::default(),
             demo: Demo::new(),
             overlay_sample: false,
             whats_new: None,
@@ -1152,6 +1155,10 @@ impl App {
         let palette = match d.colors.palette {
             Palette::Neutral => "Neutral",
             Palette::Pastel => "Pastel",
+            Palette::Midnight => "Midnight",
+            Palette::Forest => "Forest",
+            Palette::Royal => "Royal",
+            Palette::Ember => "Ember",
             Palette::Custom => "Custom",
         };
         let mut icons = d.icons.clone();
@@ -1307,7 +1314,7 @@ impl App {
         }
         para(ui, "A Windows notification when a prediction opens and when it ends. Leave it off if you capture your whole desktop on stream.", FAINT);
         ui.add_space(8.0);
-        para(ui, "Closing the window keeps the app running in the notification area (bottom right, by the clock), so predictions keep going. Right-click its trophy to quit.", FAINT);
+        para(ui, "Closing the window keeps the app running in the notification area (bottom right, by the clock), so predictions keep going. Right-click its crystal ball to quit.", FAINT);
     }
 
     fn twitch_section(&mut self, ui: &mut Ui, snap: &Snapshot) {
@@ -1369,8 +1376,6 @@ impl App {
         para(ui, RIOT_DISCLAIMER, FAINT);
     }
 
-    /// Colors: the three palettes, each with a little two-colour swatch;
-    /// Custom adds a colour picker per side.
     /// A small sample card in the colours and icons being picked, so a
     /// change shows before it's on stream.
     fn preview(&mut self, ui: &mut Ui, look: &Look) {
@@ -1381,58 +1386,111 @@ impl App {
         ui.add_space(16.0);
     }
 
+    /// Colors: the sample card, the ready-made palettes as small cards, then
+    /// Custom with its own small card beside a picker for the card and each side.
     fn colors_section(&mut self, ui: &mut Ui, look: &Look) {
         self.preview(ui, look);
-        for (palette, name) in [(Palette::Neutral, "Neutral"), (Palette::Pastel, "Pastel"), (Palette::Custom, "Custom")] {
-            let swatch = Look::of(&core_bot::store::Colors { palette, ..self.draft.colors }).sides;
-            let on = self.draft.colors.palette == palette;
-            let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
-            let p = ui.painter();
-            let round = CornerRadius::same(20);
-            p.rect_filled(row, round, if resp.hovered() && !on { theme::lerp_color(look.panel, TEXT, 0.05) } else { look.panel });
-            p.rect_stroke(row, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { TEXT } else { look.pill_rim }), egui::StrokeKind::Inside);
-            // A tiny dial: the two sides' colours as a half disc.
-            let c = pos2(row.left() + 16.0 + 28.0, row.center().y + 12.0);
-            for (k, (a0, a1)) in [(std::f32::consts::PI, std::f32::consts::FRAC_PI_2), (std::f32::consts::FRAC_PI_2, 0.0)].into_iter().enumerate() {
-                let mut pts = vec![c];
-                for i in 0..=12 {
-                    let a = a0 + (a1 - a0) * i as f32 / 12.0;
-                    pts.push(pos2(c.x + 28.0 * a.cos(), c.y - 28.0 * a.sin()));
-                }
-                p.add(egui::Shape::convex_polygon(pts, swatch[k].fill, egui::Stroke::NONE));
-            }
-            theme::text(p, pos2(row.left() + 16.0 + 56.0 + 16.0, row.center().y), Align2::LEFT_CENTER, name, bold(18.0), TEXT);
-            if resp.hovered() && !on {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if resp.clicked() && !on {
-                self.draft.colors.palette = palette;
-                self.save();
-            }
-            ui.add_space(8.0);
-        }
-        if self.draft.colors.palette == Palette::Custom {
-            let w = (ui.available_width() - 8.0) / 2.0;
+
+        // The ready-made palettes: small cards, three to a row, each in its
+        // own card colour with its two sides as a tiny dial.
+        const PALETTES: [(Palette, &str); 6] = [
+            (Palette::Neutral, "Neutral"),
+            (Palette::Pastel, "Pastel"),
+            (Palette::Midnight, "Midnight"),
+            (Palette::Forest, "Forest"),
+            (Palette::Royal, "Royal"),
+            (Palette::Ember, "Ember"),
+        ];
+        let gap = 8.0;
+        let w = (ui.available_width() - 2.0 * gap) / 3.0;
+        for row in PALETTES.chunks(3) {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for (k, emblem) in [Slot::Win, Slot::Lose].into_iter().enumerate() {
-                    let (cell, _) = ui.allocate_exact_size(vec2(w, 56.0), Sense::hover());
-                    ui.painter().rect_filled(cell, CornerRadius::same(18), look.panel);
-                    ui.painter().rect_stroke(cell, CornerRadius::same(18), egui::Stroke::new(2.0, look.pill_rim), egui::StrokeKind::Inside);
-                    emblem.paint_at(ui, &self.draft.icons, pos2(cell.left() + 30.0, cell.center().y), 26.0, false);
-                    let pick = Rect::from_min_size(pos2(cell.left() + 56.0, cell.center().y - 15.0), vec2(cell.width() - 72.0, 30.0));
-                    let mut inner = ui.new_child(UiBuilder::new().max_rect(pick));
-                    inner.spacing_mut().interact_size = pick.size();
-                    let side = if k == 0 { "first" } else { "second" };
-                    let r = egui::color_picker::color_edit_button_srgb(&mut inner, &mut self.draft.colors.custom[k]).on_hover_text(format!("The {side} side's colour"));
-                    if r.changed() {
-                        self.colors_changed = Some(ui.input(|i| i.time));
+                ui.spacing_mut().item_spacing.x = gap;
+                for &(palette, name) in row {
+                    let each = Look::of(&core_bot::store::Colors { palette, ..self.draft.colors });
+                    let on = self.draft.colors.palette == palette;
+                    let (cell, resp) = ui.allocate_exact_size(vec2(w, 92.0), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
+                    let p = ui.painter();
+                    let round = CornerRadius::same(18);
+                    let fill = each.card[0];
+                    p.rect_filled(cell, round, if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
+                    p.rect_stroke(cell, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { TEXT } else { look.pill_rim }), egui::StrokeKind::Inside);
+                    half_dial(p, pos2(cell.center().x, cell.top() + 46.0), 24.0, [each.sides[0].fill, each.sides[1].fill]);
+                    theme::text(p, pos2(cell.center().x, cell.top() + 70.0), Align2::CENTER_CENTER, name, bold(15.0), TEXT);
+                    if resp.hovered() && !on {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() && !on {
+                        self.draft.colors.palette = palette;
+                        self.save();
                     }
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(gap);
         }
+
+        // Custom, on its own: a small card in its colours beside the three
+        // pickers, so a change shows right where it's made.
+        ui.add_space(12.0);
+        eyebrow(ui, "CUSTOM", look);
+        let custom = Look::of(&core_bot::store::Colors { palette: Palette::Custom, ..self.draft.colors });
+        let on = self.draft.colors.palette == Palette::Custom;
+        let b = self.demo.board();
+        let pw = 132.0;
+        let ph = pw / board::aspect(&b);
+        let rows = 3.0 * 52.0 + 2.0 * gap;
+        let pad = 12.0;
+        let (block, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ph.max(rows) + 2.0 * pad), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, "Custom"));
+        let round = CornerRadius::same(20);
+        ui.painter().rect_filled(block, round, look.panel);
+        ui.painter().rect_stroke(block, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { TEXT } else { look.pill_rim }), egui::StrokeKind::Inside);
+        if resp.hovered() && !on {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() && !on {
+            self.draft.colors.palette = Palette::Custom;
+            self.save();
+        }
+        let card = Rect::from_min_size(pos2(block.left() + pad, block.center().y - ph / 2.0), vec2(pw, ph));
+        let icons = self.draft.icons.clone();
+        self.custom_sample.show(ui, card, &b, &custom, &icons);
+
+        // Card, first side, second side: each a row with what it colours, then the picker.
+        let left = card.right() + pad;
+        let top = block.center().y - rows / 2.0;
+        let mut changed = false;
+        for k in 0..3 {
+            let cell = Rect::from_min_size(pos2(left, top + k as f32 * (52.0 + gap)), vec2(block.right() - pad - left, 52.0));
+            ui.painter().rect_filled(cell, CornerRadius::same(16), look.pill);
+            let mark = pos2(cell.left() + 26.0, cell.center().y);
+            if k == 0 {
+                let mini = Rect::from_center_size(mark, vec2(20.0, 26.0));
+                ui.painter().rect_filled(mini, CornerRadius::same(5), custom.card[0]);
+                ui.painter().rect_stroke(mini, CornerRadius::same(5), egui::Stroke::new(2.0, look.pill_rim), egui::StrokeKind::Inside);
+            } else {
+                let emblem = if k == 1 { Slot::Win } else { Slot::Lose };
+                emblem.paint_at(ui, &self.draft.icons, mark, 24.0, false);
+            }
+            let pick = Rect::from_min_size(pos2(cell.left() + 50.0, cell.center().y - 14.0), vec2(cell.width() - 62.0, 28.0));
+            // An outline, so a colour close to the row's own still shows as a button.
+            ui.painter().rect_stroke(pick.expand(2.0), CornerRadius::same(16), egui::Stroke::new(2.0, wash(0.35)), egui::StrokeKind::Inside);
+            let mut inner = ui.new_child(UiBuilder::new().max_rect(pick));
+            inner.spacing_mut().interact_size = pick.size();
+            let (value, hint) = match k {
+                0 => (&mut self.draft.colors.card, "The card's colour. Very light colours are darkened so the words stay readable."),
+                1 => (&mut self.draft.colors.custom[0], "The first side's colour"),
+                _ => (&mut self.draft.colors.custom[1], "The second side's colour"),
+            };
+            changed |= egui::color_picker::color_edit_button_srgb(&mut inner, value).on_hover_text(hint).changed();
+        }
+        if changed {
+            // Picking a colour here means using Custom.
+            self.draft.colors.palette = Palette::Custom;
+            self.colors_changed = Some(ui.input(|i| i.time));
+        }
+        ui.add_space(12.0);
         // Saved a moment after the last change, so a drag isn't a save a frame.
         if let Some(at) = self.colors_changed {
             let t = ui.input(|i| i.time);
@@ -1646,6 +1704,7 @@ impl App {
             egui::ViewportId::from_hash_of("prediction-overlay"),
             egui::ViewportBuilder::default()
                 .with_title("Prediction overlay")
+                .with_icon(crate::tray::window_icon())
                 // See-through around the card, for OBS's Game Capture with
                 // Allow Transparency.
                 .with_transparent(true)
@@ -1771,6 +1830,19 @@ fn card_rect(ui: &mut Ui, scale: f32, b: &Board) -> Rect {
     let w = ui.available_width() * scale;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), w / board::aspect(b)), Sense::hover());
     Rect::from_center_size(row.center(), vec2(w, row.height()))
+}
+
+/// Two colours as a half disc, first on the left: a palette's tiny dial.
+fn half_dial(p: &egui::Painter, c: egui::Pos2, r: f32, colors: [Color32; 2]) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    for (k, (a0, a1)) in [(PI, FRAC_PI_2), (FRAC_PI_2, 0.0)].into_iter().enumerate() {
+        let mut pts = vec![c];
+        for i in 0..=12 {
+            let a = a0 + (a1 - a0) * i as f32 / 12.0;
+            pts.push(pos2(c.x + r * a.cos(), c.y - r * a.sin()));
+        }
+        p.add(egui::Shape::convex_polygon(pts, colors[k], egui::Stroke::NONE));
+    }
 }
 
 /// A Lucide outline or a Twemoji picture.

@@ -125,6 +125,13 @@ pub fn compact(n: u64) -> String {
     f(n / 1e3, "K").or_else(|| f(n / 1e6, "M")).or_else(|| f(n / 1e9, "B")).unwrap_or_default()
 }
 
+/// A side's share as a whole percent. Rounding never shows 0% or 100% while
+/// both sides have points: 99.8% reads 99%, not a sweep.
+pub fn percent(x: f32) -> u32 {
+    let p = (x * 100.0).round() as u32;
+    if x > 0.0 && x < 1.0 { p.clamp(1, 99) } else { p }
+}
+
 /// 29650 -> "29,650".
 pub fn grouped(n: u64) -> String {
     let s = n.to_string();
@@ -390,10 +397,10 @@ impl Scoreboard {
         let stat_final = stat && won.is_some();
         let badge = match (won, live) {
             _ if stat_final => b.stat.map(|[v, n]| (format!("{v} / {n}"), won.unwrap_or(0))),
-            (Some(w), _) => share(w).map(|x| (format!("{}%", (x * 100.0).round() as u32), w)),
+            (Some(w), _) => share(w).map(|x| (format!("{}%", percent(x)), w)),
             (None, true) => {
                 let lead = usize::from(share(1).unwrap_or(0.0) > share(0).unwrap_or(0.0));
-                share(lead).map(|x| (format!("{}%", (x * 100.0).round() as u32), lead))
+                share(lead).map(|x| (format!("{}%", percent(x)), lead))
             }
             _ => None,
         };
@@ -463,9 +470,14 @@ impl Scoreboard {
         };
         if let Some((icon, n, side)) = pot {
             let font = display(54.0 * s);
-            let g = painter.layout_no_wrap(grouped(n), font.clone(), TEXT);
             let icon_w = 50.0 * s;
-            let w = icon_w + 12.0 * s + g.size().x + 52.0 * s;
+            let pill_w = |g: &egui::Galley| icon_w + 12.0 * s + g.size().x + 52.0 * s;
+            // Every digit while it fits on the card; past that, "12.5B".
+            let mut g = painter.layout_no_wrap(grouped(n), font.clone(), TEXT);
+            if pill_w(&g) > (NOMINAL.x - 40.0) * s {
+                g = painter.layout_no_wrap(compact(n), font.clone(), TEXT);
+            }
+            let w = pill_w(&g);
             let fill = side.map_or(look.pill, |k| theme::lerp_color(behind, hues[k].fill, 0.42));
             let r = chip(&painter, at(CX, 424.0), vec2(w, 76.0 * s), fill, theme::wash(0.22), s);
             let x = r.left() + 22.0 * s;
@@ -504,7 +516,7 @@ impl Scoreboard {
         let resp = ui.interact(rect, ui.scope_id().with("scoreboard"), Sense::hover());
         let summary = match &b.sides {
             Some(sd) if b.phase != Phase::Idle => {
-                let pct = |k: usize| share(k).map_or(0, |x| (x * 100.0).round() as u32);
+                let pct = |k: usize| share(k).map_or(0, percent);
                 format!("{} {}%, {} {}%. {word}", sd[0].label, pct(0), sd[1].label, pct(1))
             }
             _ => word.clone(),
@@ -528,6 +540,16 @@ mod tests {
         assert_eq!(compact(14_200), "14.2K");
         assert_eq!(compact(999_960), "1M");
         assert_eq!(compact(2_500_000), "2.5M");
+        assert_eq!(compact(50_009_999_999), "50B");
+    }
+
+    #[test]
+    fn percent_never_rounds_to_a_sweep() {
+        assert_eq!(percent(0.62), 62);
+        assert_eq!(percent(0.998), 99);
+        assert_eq!(percent(0.002), 1);
+        assert_eq!(percent(1.0), 100);
+        assert_eq!(percent(0.0), 0);
     }
 
     #[test]
