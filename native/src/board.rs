@@ -1,21 +1,24 @@
-//! The Scoreboard: the live bet as two sides facing off on one lit card,
-//! after Apple Sports' game card. Shared by the main window, the setup
-//! screen's sample and the stream overlay.
+//! The Scoreboard: the live prediction as a meter, after a "love meter" sticker.
+//! Shared by the main window, the setup screen's sample and the stream
+//! overlay, in the palette picked in Settings.
 //!
-//! Read it by colour and shape first: each side's emblem (🏆 💀, or ✅ ❌ on
-//! a kills or deaths bet) glows from its corner as brightly as its share of
-//! the points; the leader's number is bright, the trailer's recedes; at the
-//! end the winner stays lit and the loser goes grey. Words are few: one pill
-//! in the middle (time left, LOCKED, FINAL), the payout and the viewers.
+//! Read it by colour and shape first: a half dial of wedges fills from the
+//! left in the first side's colour and from the right in the second's, and a
+//! needle points at the split. A badge over it says who leads by how much.
+//! The emblems sit at the dial's ends (🏆 💀, or ✅ ❌ on a kills or deaths
+//! bet), ringed in their colour while lit; at the end only the winner stays
+//! lit. Words are few: one pill in the middle (time left, LOCKED, FINAL), the
+//! points in play and how many voted for each side.
 //!
-//! The numbers roll to new values (600 ms easeOutQuint, rippling right to
-//! left 40 ms apart). Nothing animates while nothing changes.
+//! The badge's number rolls to new values (600 ms easeOutQuint, rippling
+//! right to left 40 ms apart). Nothing animates while nothing changes.
 
-use crate::emoji::Emoji;
-use crate::theme::{self, display, Hue, DIM, FAINT, TEXT, TRAIL};
+use crate::emoji::Slot;
+use core_bot::store::Icons;
+use crate::theme::{self, display, Look, TEXT};
 use core_bot::bot::PredictionView;
 use egui::epaint::RectShape;
-use egui::{pos2, vec2, Align2, Color32, ColorImage, CornerRadius, Pos2, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Color32, ColorImage, CornerRadius, Mesh, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Side {
@@ -57,6 +60,9 @@ pub struct Board {
     pub word: String,
     /// One quiet line under the pill: why it's idle, why it was refunded.
     pub note: Option<String>,
+    /// Idle and fine, just waiting for a game: a dot in the pill breathes so
+    /// the card reads as alive, not stuck.
+    pub waiting: bool,
 }
 
 /// Win/Lose, or Yes/No for a kills or deaths bet.
@@ -186,7 +192,7 @@ impl Roll {
         let digit = painter.layout_no_wrap("0".into(), font.clone(), color);
         let (digit_w, line_h) = (digit.size().x, digit.size().y);
         let width: f32 = self.text.chars().map(|c| if c.is_ascii_digit() { digit_w } else { painter.layout_no_wrap(c.to_string(), font.clone(), color).size().x }).sum();
-        let top = center.y - line_h / 2.0;
+        let top = theme::cap_top(painter, &font, center.y);
         let mut x = center.x - width / 2.0;
         let mut k = 0;
         for c in self.text.chars() {
@@ -214,143 +220,208 @@ impl Roll {
     }
 }
 
-// -------------------------------------------------------- the card's light ---
-
-/// A soft light on the card: centre and radii as fractions of the nominal
-/// card, colour and strength.
-#[derive(Clone, Copy, PartialEq)]
-struct Glow {
-    at: (f32, f32),
-    color: Color32,
-    alpha: f32,
-}
+// --------------------------------------------------------------- the card ---
 
 /// The card's fill, as a small picture egui stretches with linear filtering:
-/// top-to-bottom tone, the two sides' glows, and a darker foot.
-fn light(size: [usize; 2], glows: &[Glow]) -> ColorImage {
+/// its colour top to bottom.
+fn fill_picture(size: [usize; 2], top: Color32, low: Color32) -> ColorImage {
     let [w, h] = size;
     let mut px = Vec::with_capacity(w * h * 4);
-    let mix = |a: [f32; 3], b: Color32, t: f32| [a[0] + (b.r() as f32 - a[0]) * t, a[1] + (b.g() as f32 - a[1]) * t, a[2] + (b.b() as f32 - a[2]) * t];
     for j in 0..h {
-        let v = (j as f32 + 0.5) / h as f32;
-        for i in 0..w {
-            let u = (i as f32 + 0.5) / w as f32;
-            let top = theme::CARD_TOP;
-            let mut c = mix([top.r() as f32, top.g() as f32, top.b() as f32], theme::CARD_LOW, v);
-            for g in glows {
-                // An ellipse 320 x 300 on the 388 x 520 card (radial-gradient(..., transparent 70%)).
-                let dx = (u - g.at.0) * NOMINAL.x / 320.0;
-                let dy = (v - g.at.1) * NOMINAL.y / 300.0;
-                let k = (1.0 - (dx * dx + dy * dy).sqrt() / 0.7).clamp(0.0, 1.0);
-                c = mix(c, g.color, g.alpha * k * k * (3.0 - 2.0 * k));
-            }
-            if v > 0.5 {
-                c = mix(c, theme::BG_LOW, 0.75 * (v - 0.5) / 0.5);
-            }
-            px.extend([c[0].round() as u8, c[1].round() as u8, c[2].round() as u8, 255]);
+        let c = theme::lerp_color(top, low, (j as f32 + 0.5) / h as f32);
+        for _ in 0..w {
+            px.extend([c.r(), c.g(), c.b(), 255]);
         }
     }
     ColorImage::from_rgba_unmultiplied(size, &px)
 }
 
 /// The size the card is laid out at; it scales to fit.
-const NOMINAL: Vec2 = Vec2::new(388.0, 520.0);
+const NOMINAL: Vec2 = Vec2::new(388.0, 506.0);
+/// Between games only the dial, the row and one note show, so the card ends
+/// under the note.
+const IDLE_HEIGHT: f32 = 440.0;
 
-// ----------------------------------------------------------------- card ---
+/// The card's shape for `b`, as width over height.
+pub fn aspect(b: &Board) -> f32 {
+    NOMINAL.x / height(b)
+}
+
+fn height(b: &Board) -> f32 {
+    if b.phase == Phase::Idle { IDLE_HEIGHT } else { NOMINAL.y }
+}
+
+/// The meter: a half dial of WEDGES wedges around (CX, CY), from RI to RO.
+const CX: f32 = 194.0;
+const CY: f32 = 262.0;
+const RO: f32 = 162.0;
+const RI: f32 = 58.0;
+/// The row under the dial: the two emblems and the word pill, clear of the hub.
+const ROW_Y: f32 = 324.0;
+const WEDGES: usize = 10;
+
+/// An annulus sector from angle `a0` to `a1` (radians, counter-clockwise
+/// from the right, y up), as points around its edge.
+fn sector(c: Pos2, a0: f32, a1: f32, ro: f32, ri: f32) -> Vec<Pos2> {
+    let steps = (((a0 - a1).abs() / (std::f32::consts::PI / 72.0)).ceil() as usize).max(2);
+    let at = |a: f32, r: f32| pos2(c.x + r * a.cos(), c.y - r * a.sin());
+    let outer = (0..=steps).map(|i| at(a0 + (a1 - a0) * i as f32 / steps as f32, ro));
+    let inner = (0..=steps).rev().map(|i| at(a0 + (a1 - a0) * i as f32 / steps as f32, ri));
+    outer.chain(inner).collect()
+}
+
+/// Fills a sector made by `sector` (its outer arc, then its inner arc back).
+fn fill_sector(painter: &egui::Painter, pts: &[Pos2], color: Color32) {
+    let n = pts.len() / 2;
+    let mut m = Mesh::default();
+    for p in pts {
+        m.colored_vertex(*p, color);
+    }
+    for i in 0..n - 1 {
+        let (o0, o1, i1, i0) = (i as u32, i as u32 + 1, (2 * n - 2 - i) as u32, (2 * n - 1 - i) as u32);
+        m.add_triangle(o0, o1, i1);
+        m.add_triangle(o0, i1, i0);
+    }
+    painter.add(Shape::mesh(m));
+}
+
+/// A pill centred on `c`: fill, and a 2 pt edge.
+fn chip(painter: &egui::Painter, c: Pos2, size: Vec2, fill: Color32, edge: Color32, s: f32) -> Rect {
+    let r = Rect::from_center_size(c, size);
+    let round = CornerRadius::same((r.height() / 2.0).min(255.0) as u8);
+    painter.rect_filled(r, round, fill);
+    painter.rect_stroke(r, round, Stroke::new(2.0 * s, edge), egui::StrokeKind::Inside);
+    r
+}
 
 #[derive(Default)]
 pub struct Scoreboard {
-    rolls: [Roll; 2],
+    /// The badge's number.
+    roll: Roll,
     painted: bool,
-    texture: Option<(Vec<u8>, TextureHandle)>,
+    texture: Option<([Color32; 2], TextureHandle)>,
 }
 
 impl Scoreboard {
-    /// Draws `b` filling `rect`.
-    pub fn show(&mut self, ui: &mut Ui, rect: Rect, b: &Board) {
+    /// Draws `b` filling `rect`, in `look`'s colours, with the streamer's icons.
+    pub fn show(&mut self, ui: &mut Ui, rect: Rect, b: &Board, look: &Look, icons: &Icons) {
         let now = ui.input(|i| i.time);
         let animate = self.painted;
         self.painted = true;
-        let s = (rect.width() / NOMINAL.x).min(rect.height() / NOMINAL.y);
-        let frame = Rect::from_center_size(rect.center(), NOMINAL * s);
+        let size = vec2(NOMINAL.x, height(b));
+        let s = (rect.width() / size.x).min(rect.height() / size.y);
+        // Pinned to the top, so on stream the card grows downward and never jumps.
+        let frame = Rect::from_min_size(pos2(rect.center().x - size.x * s / 2.0, rect.top()), size * s);
         let at = |x: f32, y: f32| pos2(frame.left() + x * s, frame.top() + y * s);
         let painter = ui.painter_at(rect);
-
-        let hues: [Hue; 2] = if b.kind == Kind::Win { [theme::GOLD, theme::VIOLET] } else { [theme::GREEN, theme::RED] };
-        let emblems = if b.kind == Kind::Win { [Emoji::Trophy, Emoji::Skull] } else { [Emoji::Check, Emoji::Cross] };
+        let hues = look.sides;
+        let stat = b.kind != Kind::Win;
+        let emblems = if stat { [Slot::Yes, Slot::No] } else { [Slot::Win, Slot::Lose] };
         let total = b.sides.as_ref().map_or(0, |s| s[0].points + s[1].points);
         let share = |k: usize| b.sides.as_ref().filter(|_| total > 0).map(|s| s[k].points as f32 / total as f32);
-
-        // Which side is lit, how bright its glow is, and whether its number leads.
-        let (lit, glow, lead): ([bool; 2], [f32; 2], [bool; 2]) = match b.phase {
-            Phase::Idle => ([false; 2], [0.10; 2], [false; 2]),
-            Phase::Open { .. } | Phase::Locked | Phase::Checking => {
-                let g = |k| 0.15 + 0.7 * share(k).unwrap_or(0.5);
-                let dim = if matches!(b.phase, Phase::Open { .. }) { 1.0 } else { 0.4 };
-                let leads = |k: usize| share(k).is_some_and(|x| x >= share(1 - k).unwrap_or(0.0));
-                ([true; 2], [g(0) * dim, g(1) * dim], [leads(0), leads(1)])
-            }
-            Phase::Final { first_won } => ([first_won, !first_won], if first_won { [0.85, 0.0] } else { [0.0, 0.8] }, [first_won, !first_won]),
-            Phase::Refunded => ([false; 2], [0.0; 2], [false; 2]),
+        let live = matches!(b.phase, Phase::Open { .. } | Phase::Locked | Phase::Checking);
+        let won = match b.phase {
+            Phase::Final { first_won } => Some(usize::from(!first_won)),
+            _ => None,
         };
+        // Which sides are lit: both while it runs, the winner at the end.
+        let lit = |k: usize| live || won == Some(k);
+        let grey = !live && won.is_none();
 
-        // The card: its light as a texture, made again only when it changes.
-        let q = |a: f32| (a * 20.0).round() / 20.0;
-        let glows = [
-            Glow { at: (0.24, 0.16), color: hues[0].glow, alpha: q(glow[0]) },
-            Glow { at: (0.76, 0.16), color: hues[1].glow, alpha: q(glow[1]) },
-        ];
-        let key: Vec<u8> = glows.iter().flat_map(|g| [g.color.r(), g.color.g(), g.color.b(), (g.alpha * 20.0) as u8]).collect();
-        if self.texture.as_ref().is_none_or(|(k, _)| *k != key) {
-            let image = light([97, 130], &glows);
+        // The card: its fill as a texture, made again only when the colours change.
+        if self.texture.as_ref().is_none_or(|(k, _)| *k != look.card) {
+            let image = fill_picture([4, 64], look.card[0], look.card[1]);
             match &mut self.texture {
                 Some((k, t)) => {
                     t.set(image, TextureOptions::LINEAR);
-                    *k = key;
+                    *k = look.card;
                 }
-                None => self.texture = Some((key, ui.ctx().load_texture("scoreboard", image, TextureOptions::LINEAR))),
+                None => self.texture = Some((look.card, ui.ctx().load_texture("scoreboard", image, TextureOptions::LINEAR))),
             }
         }
-        let radius = CornerRadius::same((32.0 * s).min(255.0) as u8);
+        let radius = CornerRadius::same((30.0 * s).min(255.0) as u8);
         if let Some((_, tex)) = &self.texture {
             painter.add(RectShape::filled(rect, radius, Color32::WHITE).with_texture(tex.id(), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))));
         }
-        painter.rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::wash(0.07)), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, radius, Stroke::new(2.0 * s, look.rim), egui::StrokeKind::Inside);
 
-        // The two sides: emblem, then the number.
-        let stat_final = b.kind != Kind::Win && matches!(b.phase, Phase::Final { .. });
+        // The meter: the first side fills from the left, the second from the right.
+        let c = at(CX, CY);
+        let pi = std::f32::consts::PI;
+        let first = if grey { 0.5 } else { share(0).unwrap_or(0.5) };
+        let split = pi * (1.0 - first);
+        let behind = theme::lerp_color(look.card[0], look.card[1], 0.35);
+        fill_sector(&painter, &sector(c, pi, 0.0, (RO + 12.0) * s, (RO + 2.0) * s), behind.blend(look.rim));
+        for k in 0..WEDGES {
+            let a0 = pi * (1.0 - k as f32 / WEDGES as f32);
+            let a1 = pi * (1.0 - (k + 1) as f32 / WEDGES as f32);
+            let left = (a0 + a1) / 2.0 > split;
+            let side = usize::from(!left);
+            // Deeper towards the needle.
+            let t = if left {
+                (k as f32 / WEDGES as f32) / first.max(0.01)
+            } else {
+                ((k + 1) as f32 / WEDGES as f32 - first) / (1.0 - first).max(0.01)
+            };
+            let color = if !grey && lit(side) {
+                theme::lerp_color(behind, hues[side].fill, 0.55 + 0.45 * t.min(1.0))
+            } else {
+                behind.blend(look.off[k % 2])
+            };
+            let pts = sector(c, a0, a1, RO * s, RI * s);
+            fill_sector(&painter, &pts, color);
+            painter.add(Shape::closed_line(pts, Stroke::new(3.0 * s, look.sep)));
+        }
+        if !grey {
+            let tip = pos2(c.x + (RO - 14.0) * s * split.cos(), c.y - (RO - 14.0) * s * split.sin());
+            for (w, color) in [(16.0, look.sep), (9.0, Color32::WHITE)] {
+                painter.line_segment([c, tip], Stroke::new(w * s, color));
+                painter.circle_filled(tip, w * s / 2.0, color);
+            }
+        }
+        painter.circle_filled(c, 30.0 * s, look.hub);
+        painter.circle_stroke(c, 30.0 * s, Stroke::new(3.0 * s, look.pill_rim));
+        if stat {
+            let icon = if b.kind == Kind::Kills { Slot::Kills } else { Slot::Deaths };
+            icon.paint_at(ui, icons, c, 34.0 * s, false);
+        }
+
+        // The badge over the dial: who leads and by how much, or the count at the end.
+        let stat_final = stat && won.is_some();
+        let badge = match (won, live) {
+            _ if stat_final => b.stat.map(|[v, n]| (format!("{v} / {n}"), won.unwrap_or(0))),
+            (Some(w), _) => share(w).map(|x| (format!("{}%", (x * 100.0).round() as u32), w)),
+            (None, true) => {
+                let lead = usize::from(share(1).unwrap_or(0.0) > share(0).unwrap_or(0.0));
+                share(lead).map(|x| (format!("{}%", (x * 100.0).round() as u32), lead))
+            }
+            _ => None,
+        };
+        if let Some((text, k)) = badge {
+            self.roll.set(&text, now, animate);
+            let font = display(30.0 * s);
+            let w = painter.layout_no_wrap(text.clone(), font, TEXT).size().x;
+            let r = chip(&painter, at(CX, 41.0), vec2(w + 40.0 * s, 46.0 * s), hues[k].fill, theme::wash(0.25), s);
+            self.roll.paint(&painter, r.center(), 30.0 * s, hues[k].on, now);
+        } else if let (true, Some(n)) = (stat, b.n) {
+            // Before a kills or deaths bet: its N where the badge goes.
+            let font = display(26.0 * s);
+            let w = painter.layout_no_wrap(format!("{n}+"), font.clone(), TEXT).size().x;
+            let r = chip(&painter, at(CX, 41.0), vec2(w + 36.0 * s, 42.0 * s), look.pill, look.pill_rim, s);
+            theme::text(&painter, r.center(), Align2::CENTER_CENTER, format!("{n}+"), font, TEXT);
+        }
+
+        // The two emblems at the dial's ends, ringed in their side's colour when lit.
         for k in 0..2 {
-            let x = if k == 0 { 101.0 } else { NOMINAL.x - 101.0 };
-            emblems[k].paint_at(ui, at(x, 92.0), 96.0 * s, !lit[k]);
-            if b.phase == Phase::Idle || stat_final {
-                continue;
-            }
-            let text = share(k).map_or("–".to_string(), |x| format!("{}", (x * 100.0).round() as u32));
-            self.rolls[k].set(&text, now, animate);
-            self.rolls[k].paint(&painter, at(x, 222.0), 132.0 * s, if lead[k] { TEXT } else { TRAIL }, now);
+            let x = if k == 0 { 52.0 } else { NOMINAL.x - 52.0 };
+            let p = at(x, ROW_Y);
+            painter.circle_filled(p, 38.0 * s, look.ring);
+            let edge = if lit(k) { hues[k].fill } else { look.ring_off };
+            painter.circle_stroke(p, 36.5 * s, Stroke::new(3.0 * s, edge));
+            emblems[k].paint_at(ui, icons, p, 48.0 * s, !lit(k));
         }
 
-        // Kills or deaths: what's counted, between the emblems; at the end, the count.
-        if b.kind != Kind::Win {
-            let icon = if b.kind == Kind::Kills { Emoji::Swords } else { Emoji::Headstone };
-            icon.paint_at(ui, at(NOMINAL.x / 2.0, 74.0), 40.0 * s, false);
-            if let (Some(n), false) = (b.n, stat_final) {
-                painter.text(at(NOMINAL.x / 2.0, 116.0), Align2::CENTER_CENTER, format!("{n}+"), display(26.0 * s), DIM);
-            }
-            if let (true, Some([v, n])) = (stat_final, b.stat) {
-                let font = display(120.0 * s);
-                let a = painter.layout_no_wrap(v.to_string(), font.clone(), TEXT);
-                let c = painter.layout_no_wrap(format!("/{n}"), font, TRAIL);
-                let w = a.size().x + c.size().x;
-                let top = at(0.0, 222.0).y - a.size().y / 2.0;
-                let x0 = frame.center().x - w / 2.0;
-                let aw = a.size().x;
-                painter.galley(pos2(x0, top), a, TEXT);
-                painter.galley(pos2(x0 + aw, top), c, TRAIL);
-            }
-        }
-
-        // The pill in the middle, and the line under it.
+        // The word in the middle.
         let word = match &b.phase {
             Phase::Idle => b.word.to_uppercase(),
             Phase::Open { secs_left } => format!("{}:{:02} left", secs_left / 60, secs_left % 60),
@@ -359,67 +430,73 @@ impl Scoreboard {
             Phase::Final { .. } => "FINAL".into(),
             Phase::Refunded => "REFUNDED".into(),
         };
-        let font = display(26.0 * s);
-        let g = painter.layout_no_wrap(word.clone(), font, TEXT);
-        let pill = Rect::from_center_size(at(NOMINAL.x / 2.0, 318.0), vec2(g.size().x + 44.0 * s, 48.0 * s));
-        theme::glass(&painter, pill, 1.4);
-        painter.galley(pill.center() - g.size() / 2.0, g, TEXT);
+        let font = display(24.0 * s);
+        let g = painter.layout_no_wrap(word.clone(), font.clone(), TEXT);
+        let breathe = b.phase == Phase::Idle && b.waiting;
+        let dot = if breathe { 18.0 * s } else { 0.0 };
+        let pill = chip(&painter, at(CX, ROW_Y), vec2(g.size().x + 40.0 * s + dot, 44.0 * s), look.pill, look.pill_rim, s);
+        let text_x = pill.center().x + dot / 2.0;
+        if breathe {
+            // One slow breath every 1.6 s; a few frames a second is plenty.
+            let a = 0.3 + 0.7 * (0.5 + 0.5 * (now * std::f64::consts::TAU / 1.6).sin()) as f32;
+            let x = text_x - g.size().x / 2.0 - 12.0 * s;
+            painter.circle_filled(pos2(x, pill.center().y), 5.0 * s, TEXT.gamma_multiply(a));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        painter.galley(pos2(theme::ink_left(&g, text_x), theme::cap_top(&painter, &font, pill.center().y)), g, TEXT);
 
-        // Below it: the payout, the points handed back, or a quiet line.
+        // Below it: the pot while it runs, the payout, the points handed back, or a quiet line.
         let mut note = b.note.clone();
-        let payout = match (&b.phase, &b.sides) {
-            (Phase::Final { first_won }, Some(sd)) => {
-                let w = usize::from(!*first_won);
+        let pot = match (&b.phase, &b.sides) {
+            (Phase::Final { .. }, Some(sd)) => {
+                let w = won.unwrap_or(0);
                 if sd[w].users == 0 {
                     note = Some(format!("Nobody picked {}", sd[w].label));
                     None
                 } else {
-                    Some((Emoji::Coin, total, Some(hues[w].glow)))
+                    Some((Some(Slot::Points), total, Some(w)))
                 }
             }
-            (Phase::Refunded, Some(_)) if total > 0 => Some((Emoji::Refund, total, None)),
+            (Phase::Refunded, Some(_)) if total > 0 => Some((None, total, None)),
+            (_, Some(_)) if live => Some((Some(Slot::Points), total, None)),
             _ => None,
         };
-        if let Some((icon, n, hue)) = payout {
+        if let Some((icon, n, side)) = pot {
             let font = display(54.0 * s);
-            let g = painter.layout_no_wrap(grouped(n), font, TEXT);
-            let w = g.size().x + 46.0 * s + 14.0 * s + 56.0 * s;
-            let r = Rect::from_center_size(at(NOMINAL.x / 2.0, 392.0), vec2(w, 76.0 * s));
-            let round = CornerRadius::same((r.height() / 2.0) as u8);
-            if let Some(c) = hue {
-                painter.rect_filled(r, round, c.gamma_multiply(0.22));
+            let g = painter.layout_no_wrap(grouped(n), font.clone(), TEXT);
+            let icon_w = 50.0 * s;
+            let w = icon_w + 12.0 * s + g.size().x + 52.0 * s;
+            let fill = side.map_or(look.pill, |k| theme::lerp_color(behind, hues[k].fill, 0.42));
+            let r = chip(&painter, at(CX, 424.0), vec2(w, 76.0 * s), fill, theme::wash(0.22), s);
+            let x = r.left() + 22.0 * s;
+            let at = pos2(x + icon_w / 2.0, r.center().y);
+            match icon {
+                Some(slot) => slot.paint_at(ui, icons, at, icon_w, false),
+                None => crate::emoji::paint_text(ui, crate::emoji::REFUND, at, icon_w, false),
             }
-            theme::glass(&painter, r, 1.2);
-            icon.paint_at(ui, pos2(r.left() + 28.0 * s + 23.0 * s, r.center().y), 46.0 * s, false);
-            painter.galley(pos2(r.left() + 28.0 * s + 46.0 * s + 14.0 * s, r.center().y - g.size().y / 2.0), g, TEXT);
+            painter.galley(pos2(x + icon_w + 12.0 * s, theme::cap_top(&painter, &font, r.center().y)), g, TEXT);
         } else if let Some(n) = &note {
-            let wrap = painter.layout(n.clone(), theme::body(18.0 * s), DIM, 300.0 * s);
-            painter.galley(at(NOMINAL.x / 2.0, 362.0) - vec2(wrap.size().x / 2.0, 0.0), wrap, DIM);
+            let wrap = painter.layout(n.clone(), theme::body(18.0 * s), look.dim, 300.0 * s);
+            painter.galley(at(CX, 380.0) - vec2(wrap.size().x / 2.0, 0.0), wrap, look.dim);
         }
-        if payout.is_some()
+        if pot.is_some()
             && let Some(n) = &note
         {
-            let g = painter.layout_no_wrap(n.clone(), theme::body(16.0 * s), FAINT);
-            painter.galley(at(NOMINAL.x / 2.0, 440.0) - vec2(g.size().x / 2.0, 0.0), g, FAINT);
+            theme::text(&painter, at(CX, 478.0), Align2::CENTER_CENTER, n, theme::body(16.0 * s), look.dim);
         }
 
-        // The viewers on each side, along the foot.
+        // How many viewers picked each side: a tag on the foot of its emblem,
+        // in the side's colour while it's lit.
         if let (Some(sd), false) = (&b.sides, b.phase == Phase::Idle) {
             for k in 0..2 {
-                let ink = if lit[k] { hues[k].ink } else { FAINT };
-                let g = painter.layout_no_wrap(sd[k].users.to_string(), display(30.0 * s), ink);
-                let y = NOMINAL.y - 38.0;
-                let icon = 30.0 * s;
-                let gap = 10.0 * s;
-                let (icon_x, text_x) = if k == 0 {
-                    let x = frame.left() + 32.0 * s;
-                    (x + icon / 2.0, x + icon + gap)
-                } else {
-                    let x = frame.right() - 32.0 * s;
-                    (x - icon / 2.0, x - icon - gap - g.size().x)
-                };
-                Emoji::Busts.paint_at(ui, pos2(icon_x, at(0.0, y).y), icon, !lit[k]);
-                painter.galley(pos2(text_x, at(0.0, y).y - g.size().y / 2.0), g, ink);
+                let x = if k == 0 { 52.0 } else { NOMINAL.x - 52.0 };
+                let n = sd[k].users;
+                let text = format!("{} {}", compact(n), if n == 1 { "vote" } else { "votes" });
+                let (fill, ink) = if lit(k) { (hues[k].fill, hues[k].on) } else { (look.pill, look.trail) };
+                let font = display(16.0 * s);
+                let g = painter.layout_no_wrap(text, font.clone(), ink);
+                let r = chip(&painter, at(x, ROW_Y + 38.0), vec2(g.size().x + 20.0 * s, 26.0 * s), fill, look.ring, s);
+                painter.galley(pos2(theme::ink_left(&g, r.center().x), theme::cap_top(&painter, &font, r.center().y)), g, ink);
             }
         }
 
@@ -434,7 +511,7 @@ impl Scoreboard {
         };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &summary));
 
-        if self.rolls.iter().any(|r| r.moving(now)) {
+        if self.roll.moving(now) {
             ui.ctx().request_repaint();
         }
     }
@@ -472,11 +549,18 @@ mod tests {
     }
 
     #[test]
-    fn the_light_is_a_whole_picture() {
-        let img = light([8, 10], &[Glow { at: (0.24, 0.16), color: theme::GOLD.glow, alpha: 0.6 }]);
-        assert_eq!(img.size, [8, 10]);
-        // Brighter where the glow sits than at the far corner.
-        let lum = |x: usize, y: usize| img.pixels[y * 8 + x].r() as u32 + img.pixels[y * 8 + x].g() as u32;
-        assert!(lum(2, 1) > lum(7, 9));
+    fn the_fill_runs_top_to_bottom() {
+        let img = fill_picture([2, 8], Color32::WHITE, Color32::BLACK);
+        assert_eq!(img.size, [2, 8]);
+        assert!(img.pixels[0].r() > img.pixels[15].r());
+    }
+
+    #[test]
+    fn a_sector_has_its_outer_and_inner_arcs() {
+        let pts = sector(pos2(0.0, 0.0), std::f32::consts::PI, 0.0, 10.0, 5.0);
+        assert_eq!(pts.len() % 2, 0);
+        // Starts at the left of the outer arc and comes back on the inner one.
+        assert!((pts[0].x + 10.0).abs() < 1e-4);
+        assert!((pts[pts.len() - 1].x + 5.0).abs() < 1e-4);
     }
 }

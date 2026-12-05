@@ -1,8 +1,12 @@
 //! Colour emoji as pictures: Twemoji 17.0.3 (graphics CC BY 4.0, see
 //! `assets/emoji/LICENSE-GRAPHICS.txt`), drawn from their SVGs by
 //! egui_extras. Each one also comes greyed out, for the side that lost.
+//!
+//! Some default icons, and every icon the streamer picks, are Windows' own
+//! colour emoji instead (Segoe UI Emoji, read from the PC, see `theme.rs`).
 
 use egui::load::Bytes;
+use core_bot::store::Icons;
 use egui::{Color32, ImageSource, Rect, Ui};
 use std::sync::{Arc, OnceLock};
 
@@ -12,31 +16,19 @@ pub enum Emoji {
     Skull,
     Swords,
     Headstone,
-    Check,
-    Cross,
-    Busts,
     Game,
-    Refund,
-    Coin,
     Gear,
     Tv,
-    Slot,
 }
 
-const ALL: [(Emoji, &str, &[u8]); 13] = [
+const ALL: [(Emoji, &str, &[u8]); 7] = [
     (Emoji::Trophy, "trophy", include_bytes!("../assets/emoji/trophy.svg")),
     (Emoji::Skull, "skull", include_bytes!("../assets/emoji/skull.svg")),
     (Emoji::Swords, "swords", include_bytes!("../assets/emoji/swords.svg")),
     (Emoji::Headstone, "headstone", include_bytes!("../assets/emoji/headstone.svg")),
-    (Emoji::Check, "check", include_bytes!("../assets/emoji/check.svg")),
-    (Emoji::Cross, "cross", include_bytes!("../assets/emoji/cross.svg")),
-    (Emoji::Busts, "busts", include_bytes!("../assets/emoji/busts.svg")),
     (Emoji::Game, "game", include_bytes!("../assets/emoji/game.svg")),
-    (Emoji::Refund, "refund", include_bytes!("../assets/emoji/refund.svg")),
-    (Emoji::Coin, "coin", include_bytes!("../assets/emoji/coin.svg")),
     (Emoji::Gear, "gear", include_bytes!("../assets/emoji/gear.svg")),
     (Emoji::Tv, "tv", include_bytes!("../assets/emoji/tv.svg")),
-    (Emoji::Slot, "slot", include_bytes!("../assets/emoji/slot.svg")),
 ];
 
 /// Grey copies of the SVGs, made once.
@@ -72,6 +64,93 @@ fn grey_svg(svg: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// A place an icon goes that the streamer can change in Settings, to any
+/// emoji from the Windows emoji panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Win,
+    Lose,
+    Yes,
+    No,
+    Kills,
+    Deaths,
+    Points,
+}
+
+impl Slot {
+    /// In the order of `Icons::all_mut`.
+    pub const ALL: [Slot; 7] = [Slot::Win, Slot::Lose, Slot::Yes, Slot::No, Slot::Kills, Slot::Deaths, Slot::Points];
+
+    /// Draws the icon shown when the streamer hasn't picked one: a Twemoji
+    /// picture for some, Windows' own emoji for the rest.
+    pub fn paint_default(self, ui: &Ui, center: egui::Pos2, size: f32, grey: bool) {
+        let picture = |e: Emoji| e.paint_at(ui, center, size, grey);
+        let windows = |text: &str| paint_text(ui, text, center, size, grey);
+        match self {
+            Slot::Win => picture(Emoji::Trophy),
+            Slot::Lose => picture(Emoji::Skull),
+            Slot::Kills => picture(Emoji::Swords),
+            Slot::Deaths => picture(Emoji::Headstone),
+            Slot::Yes => windows("✅"),
+            Slot::No => windows("❌"),
+            Slot::Points => windows("🪙"),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Slot::Win => "Win",
+            Slot::Lose => "Lose",
+            Slot::Yes => "Yes",
+            Slot::No => "No",
+            Slot::Kills => "Kills",
+            Slot::Deaths => "Deaths",
+            Slot::Points => "Points",
+        }
+    }
+
+    /// The streamer's pick, or "" for the default.
+    pub fn custom(self, icons: &Icons) -> &str {
+        match self {
+            Slot::Win => &icons.win,
+            Slot::Lose => &icons.lose,
+            Slot::Yes => &icons.yes,
+            Slot::No => &icons.no,
+            Slot::Kills => &icons.kills,
+            Slot::Deaths => &icons.deaths,
+            Slot::Points => &icons.points,
+        }
+    }
+
+    /// Draws the streamer's emoji if they picked one, else the default.
+    /// Unlit ones are see-through, so they recede.
+    pub fn paint_at(self, ui: &Ui, icons: &Icons, center: egui::Pos2, size: f32, grey: bool) {
+        match self.custom(icons) {
+            "" => self.paint_default(ui, center, size, grey),
+            text => paint_text(ui, text, center, size, grey),
+        }
+    }
+}
+
+/// Points handed back to chat: Windows' money with wings.
+pub const REFUND: &str = "💸";
+
+/// Emoji text, its ink centred on `center` and about `size` tall. Colour
+/// glyphs keep their colours; the text colour's alpha still fades them.
+pub fn paint_text(ui: &Ui, text: &str, center: egui::Pos2, size: f32, grey: bool) {
+    let color = Color32::from_white_alpha(if grey { 110 } else { 255 });
+    let g = ui.painter().layout_no_wrap(text.to_owned(), crate::theme::emoji(size * 0.86), color);
+    let ink = if g.mesh_bounds.is_positive() { g.mesh_bounds } else { Rect::from_min_size(egui::Pos2::ZERO, g.size()) };
+    // Shrink anything wider than the square, like a long sequence or a word.
+    if ink.width() > size * 1.15 {
+        let g2 = ui.painter().layout_no_wrap(text.to_owned(), crate::theme::emoji(size * 0.86 * size * 1.15 / ink.width()), color);
+        let ink2 = if g2.mesh_bounds.is_positive() { g2.mesh_bounds } else { Rect::from_min_size(egui::Pos2::ZERO, g2.size()) };
+        ui.painter().galley(center - ink2.center().to_vec2(), g2, color);
+        return;
+    }
+    ui.painter().galley(center - ink.center().to_vec2(), g, color);
 }
 
 impl Emoji {

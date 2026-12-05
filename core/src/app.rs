@@ -84,7 +84,8 @@ pub struct Core {
 impl Core {
     pub fn load(dir: PathBuf) -> Self {
         let settings: AppSettings = store::load_json::<AppSettings>(&dir.join("settings.json")).unwrap_or_default().sanitized();
-        let data: bot::Persisted = store::load_json(&dir.join("state.json")).unwrap_or_default();
+        let mut data: bot::Persisted = store::load_json(&dir.join("state.json")).unwrap_or_default();
+        bot::prune_history(&mut data.history, (now() * 1000.0) as u64);
         let state_file = dir.join("state.json");
         let mut core = Core {
             bot: bot::Bot::new(bot::LiveLeague::new(), None, settings, data, Box::new(move |p| store::save_json(&state_file, p))),
@@ -164,7 +165,8 @@ pub enum Action {
     CancelTwitchLogin,
     FinishOnboarding,
     Refund,
-    SaveSettings(AppSettings),
+    /// Boxed: the settings are much bigger than any other action.
+    SaveSettings(Box<AppSettings>),
     DisconnectTwitch,
     /// Sign out of Twitch, then delete the data folder (TCASVS V3.3.5).
     /// Refused while a prediction is live, so chat's points are never stuck.
@@ -191,9 +193,12 @@ pub async fn perform(shared: &Shared, changed: &Changed, action: Action) {
             }
         }
         Action::SaveSettings(next) => {
+            let next = *next;
             let mut c = shared.lock().await;
             // Only what the window edits; onboarding and the client ID stay.
             let s = AppSettings {
+                colors: next.colors,
+                icons: next.icons,
                 title: next.title,
                 window_secs: next.window_secs,
                 queues: next.queues,
@@ -373,5 +378,27 @@ mod tests {
 
         assert!(!dir.exists(), "data folder still there");
         assert!(shared.lock().await.snapshot().removed);
+    }
+
+    #[tokio::test]
+    async fn saving_keeps_colors_and_icons() {
+        let dir = std::env::temp_dir().join(format!("ap-colors-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shared: Shared = Arc::new(Mutex::new(Core::load(dir.clone())));
+        let changed: Changed = Arc::new(|| {});
+        let colors = crate::store::Colors { palette: crate::store::Palette::Custom, custom: [[255, 170, 40], [60, 200, 255]] };
+        let icons = crate::store::Icons { win: "🦀".into(), ..Default::default() };
+        let next = AppSettings { colors, icons: icons.clone(), ..AppSettings::default() };
+
+        perform(&shared, &changed, Action::SaveSettings(Box::new(next))).await;
+
+        let kept = shared.lock().await.bot.settings.clone();
+        assert_eq!(kept.colors, colors);
+        assert_eq!(kept.icons, icons);
+        // And on disk, so they're still there after a restart.
+        let on_disk: AppSettings = crate::store::load_json(&dir.join("settings.json")).expect("saved");
+        assert_eq!(on_disk.colors, colors);
+        assert_eq!(on_disk.icons, icons);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

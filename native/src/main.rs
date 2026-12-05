@@ -1,4 +1,4 @@
-//! Auto Predictions for League, as a native egui app built on fastframe
+//! Mythic Guess (auto predictions for League), as a native egui app built on fastframe
 //! (https://fastframe.dev): one binary, no web view. The bot lives in
 //! `core_bot`; this file starts it and draws the window.
 
@@ -9,6 +9,7 @@ mod emoji;
 mod screens;
 mod theme;
 mod update;
+mod when;
 
 use core_bot::app::{self, Action, Changed, Core, Shared, Snapshot};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -139,10 +140,10 @@ fn main() -> eframe::Result {
         ..fastframe_text::detect()
     };
 
-    fastframe_graphics::Graphics::new("Auto Predictions").run_native(
+    fastframe_graphics::Graphics::new("Mythic Guess").run_native(
         || eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
-                .with_title("Auto Predictions for League")
+                .with_title("Mythic Guess")
                 .with_inner_size([420.0, 720.0])
                 .with_min_inner_size([360.0, 520.0])
                 .with_decorations(!fastframe_titlebar::enabled()),

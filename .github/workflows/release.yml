@@ -130,5 +130,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "dist/$NAME.zip" dist/checksums.txt dist/checksums.txt.sig \
             "dist/auto-predictions-v$VERSION.cdx.json" \
-            --title "Auto Predictions for League $VERSION" \
+            --title "Mythic Guess $VERSION" \
             --generate-notes

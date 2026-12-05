@@ -17,6 +17,15 @@ use crate::twitch::{is_active_prediction_conflict, winning_outcome_id, OutcomeRe
 /// How long a result (won / lost / refunded) stays on screen.
 const RESULT_SECS: f64 = 600.0;
 const HISTORY_MAX: usize = 50;
+/// Recent games older than this are dropped.
+const HISTORY_DAYS: u64 = 7;
+
+/// Keeps the last `HISTORY_MAX` games from the past `HISTORY_DAYS` days.
+pub fn prune_history(history: &mut Vec<HistoryEntry>, now_ms: u64) {
+    let cutoff = now_ms.saturating_sub(HISTORY_DAYS * 24 * 60 * 60 * 1000);
+    history.retain(|g| g.at >= cutoff);
+    history.truncate(HISTORY_MAX);
+}
 /// How often to refresh the bet totals while viewers can still bet, and after.
 const TOTALS_LIVE_SECS: f64 = 3.0;
 const TOTALS_LOCKED_SECS: f64 = 30.0;
@@ -419,7 +428,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 if e.status == 401 {
                     self.auth_failed = true;
                 }
-                crate::log!("[twitch] could not read bet totals: {e}");
+                crate::log!("[twitch] could not read prediction totals: {e}");
             }
         }
     }
@@ -608,7 +617,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 question,
             },
         );
-        self.data.history.truncate(HISTORY_MAX);
+        prune_history(&mut self.data.history, (now * 1000.0) as u64);
         self.data.open = None;
         self.persist();
     }
@@ -644,7 +653,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                 self.totals_at = f64::NEG_INFINITY; // read the first bets on the next tick
                 self.persist();
                 self.machine.on_create_result(CreateResult::Created);
-                crate::log!("[twitch] prediction opened ({window}s to bet)");
+                crate::log!("[twitch] prediction opened ({window}s to predict)");
             }
             Err(e) if is_active_prediction_conflict(&e) => {
                 self.machine.on_create_result(CreateResult::Conflict);
@@ -946,6 +955,20 @@ mod tests {
         assert_eq!(saved.history[0].queue, "Ranked Solo/Duo");
         assert_eq!(w.bot.view(w.now).state, "won");
         assert_eq!(w.bot.view(w.now + RESULT_SECS + 1.0).state, "idle");
+    }
+
+    #[test]
+    fn history_keeps_a_week_and_at_most_fifty() {
+        let day = 24 * 60 * 60 * 1000;
+        let now = 100 * day;
+        let game = |at| HistoryEntry { result: "win".into(), queue: "q".into(), at, note: None, viewers: None, points: None, question: None };
+        let mut h = vec![game(now - day), game(now - 7 * day), game(now - 7 * day - 1), game(now - 30 * day)];
+        prune_history(&mut h, now);
+        assert_eq!(h.iter().map(|g| g.at).collect::<Vec<_>>(), [now - day, now - 7 * day]);
+        let mut many = (0..60).map(|i| game(now - i)).collect::<Vec<_>>();
+        prune_history(&mut many, now);
+        assert_eq!(many.len(), 50);
+        assert_eq!(many[0].at, now);
     }
 
     #[tokio::test]

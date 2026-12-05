@@ -7,6 +7,7 @@ What ships inside the app, and under which licence.
 | Twemoji 17.0.3 (Twitter, Inc. and other contributors, maintained at github.com/jdecked/twemoji) | `assets/emoji/` | Graphics: CC BY 4.0, see `assets/emoji/LICENSE-GRAPHICS.txt` |
 | Lucide icons | `assets/icons/` (all but `twitch.svg`) | ISC, see `assets/icons/LUCIDE-LICENSE.txt` |
 | Twitch glyph from Simple Icons | `assets/icons/twitch.svg` | CC0 1.0 |
+| Segoe UI Emoji (Microsoft), for some default icons and the ones you pick in Settings | Not shipped: read from `C:\Windows\Fonts\seguiemj.ttf` on your own PC | Part of Windows |
 | fastframe (crmne) | Rust dependency | MIT |
 | egui / eframe | Rust dependency | MIT OR Apache-2.0 |
 

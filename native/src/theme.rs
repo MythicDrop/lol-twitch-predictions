@@ -1,38 +1,129 @@
-//! The look: the Scoreboard. A dark stage, one lit card, each side's colour
-//! glowing from its corner (after Apple Sports' game card), Bahnschrift for
-//! words and condensed Bahnschrift for numbers.
+//! The look: one card with a meter on a plain stage, in a palette picked in
+//! Settings (Neutral graphite by default, Pastel, or Custom side colours).
+//! Bahnschrift for words and condensed Bahnschrift for numbers.
 
 use egui::epaint::text::{FontTweak, VariationCoords};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
 use std::sync::Arc;
 
-/// The stage: a dark blue-violet fading down to near black.
-pub const BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x18);
-pub const BG_LOW: Color32 = Color32::from_rgb(0x08, 0x08, 0x0c);
-/// The card, top to bottom.
-pub const CARD_TOP: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x25);
-pub const CARD_LOW: Color32 = Color32::from_rgb(0x11, 0x11, 0x17);
+/// egui's own fills, under everything we paint: Neutral's stage.
+pub const BG: Color32 = NEUTRAL.page[0];
 pub const RULE: Color32 = Color32::from_rgb(0x26, 0x26, 0x32);
 /// Raised surfaces: the toast.
 pub const RAISED: Color32 = Color32::from_rgb(0x24, 0x24, 0x30);
 pub const TEXT: Color32 = Color32::from_rgb(0xf7, 0xf7, 0xfa);
 pub const DIM: Color32 = Color32::from_rgb(0xa4, 0xa4, 0xb4);
 pub const FAINT: Color32 = Color32::from_rgb(0x6e, 0x6e, 0x7c);
-/// The side that trails or lost: its number recedes.
-pub const TRAIL: Color32 = Color32::from_rgb(0x55, 0x55, 0x66);
+/// The overlay's light while it's open.
+/// Twitch's purple, from its brand guide, for anything about the Twitch sign-in.
+pub const TWITCH: Color32 = Color32::from_rgb(0x91, 0x46, 0xff);
+/// The Overlay pill's light while the overlay hides itself from the stream.
+pub const WARN: Color32 = Color32::from_rgb(0xf5, 0xb1, 0x3d);
+pub const LIVE: Color32 = Color32::from_rgb(0x45, 0xd4, 0x83);
 pub const ON_LIGHT: Color32 = Color32::from_rgb(0x11, 0x11, 0x16);
 
-/// Each side's colour: the glow, and a lighter tint for its words.
-#[derive(Clone, Copy)]
+/// Each side's colour: the fill, a lighter tint for its words, and a dark
+/// one for words on the fill.
+#[derive(Clone, Copy, PartialEq)]
 pub struct Hue {
-    pub glow: Color32,
+    pub fill: Color32,
     pub ink: Color32,
+    pub on: Color32,
 }
-/// Win: gold. Lose: violet. Yes: green. No: red.
-pub const GOLD: Hue = Hue { glow: Color32::from_rgb(0xff, 0xb8, 0x1c), ink: Color32::from_rgb(0xff, 0xd2, 0x7a) };
-pub const VIOLET: Hue = Hue { glow: Color32::from_rgb(0x8b, 0x5c, 0xf6), ink: Color32::from_rgb(0xc4, 0xb0, 0xff) };
-pub const GREEN: Hue = Hue { glow: Color32::from_rgb(0x34, 0xd3, 0x99), ink: Color32::from_rgb(0x8e, 0xf0, 0xc8) };
-pub const RED: Hue = Hue { glow: Color32::from_rgb(0xf4, 0x3f, 0x5e), ink: Color32::from_rgb(0xff, 0x9a, 0xae) };
+
+impl Hue {
+    /// A side from one picked colour: its words lighter, its chip's words dark.
+    pub fn of(rgb: [u8; 3]) -> Self {
+        let fill = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        Self { fill, ink: lerp_color(fill, Color32::WHITE, 0.45), on: lerp_color(fill, Color32::BLACK, 0.82) }
+    }
+}
+
+const fn rgb(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied_const(r, g, b, (a * 255.0) as u8)
+}
+
+/// A palette: the stage, the card and its parts, and the two sides. Picked
+/// in Settings; the window and the stream overlay both use it.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Look {
+    /// The window's background, top to bottom.
+    pub page: [Color32; 2],
+    /// The card, top to bottom, and its edge.
+    pub card: [Color32; 2],
+    pub rim: Color32,
+    /// The emblems' rings, and a ring's edge when its side isn't lit.
+    pub ring: Color32,
+    pub ring_off: Color32,
+    /// The card's pills and their edge.
+    pub pill: Color32,
+    pub pill_rim: Color32,
+    /// Buttons and panels under the card.
+    pub panel: Color32,
+    pub dim: Color32,
+    /// Unlit wedges of the meter, alternating.
+    pub off: [Color32; 2],
+    /// The lines between wedges, and the needle's outline.
+    pub sep: Color32,
+    pub hub: Color32,
+    /// The side that isn't lit: its viewers.
+    pub trail: Color32,
+    pub sides: [Hue; 2],
+}
+
+pub const NEUTRAL: Look = Look {
+    page: [rgb(0x17181c), rgb(0x0e0f12)],
+    card: [rgb(0x25262c), rgb(0x1a1b20)],
+    rim: rgba(255, 255, 255, 0.10),
+    ring: rgb(0x2a2b31),
+    ring_off: rgba(255, 255, 255, 0.12),
+    pill: rgb(0x2f3037),
+    pill_rim: rgba(255, 255, 255, 0.12),
+    panel: rgb(0x222328),
+    dim: rgb(0x9a9ba6),
+    off: [rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.11)],
+    sep: rgb(0x1d1e23),
+    hub: rgb(0x2d2e35),
+    trail: rgb(0x6b6c78),
+    sides: [
+        Hue { fill: rgb(0x5496ff), ink: rgb(0xa9c9ff), on: rgb(0x0b1f42) },
+        Hue { fill: rgb(0xec5454), ink: rgb(0xf5a8a8), on: rgb(0x420f0f) },
+    ],
+};
+
+pub const PASTEL: Look = Look {
+    page: [rgb(0x8f8ff2), rgb(0x7474dc)],
+    card: [rgb(0x2e2c52), rgb(0x201f3a)],
+    rim: rgba(196, 196, 255, 0.35),
+    ring: rgb(0x34315e),
+    ring_off: rgba(160, 158, 210, 0.25),
+    pill: rgb(0x42407b),
+    pill_rim: rgba(196, 196, 255, 0.40),
+    panel: rgb(0x2e2c54),
+    dim: rgb(0xbdbcf0),
+    off: [rgba(150, 148, 200, 0.18), rgba(150, 148, 200, 0.32)],
+    sep: rgb(0x26244a),
+    hub: rgb(0x3b3972),
+    trail: rgb(0x6c6a9c),
+    sides: [
+        Hue { fill: rgb(0x7ef0c0), ink: rgb(0xa8f7d8), on: rgb(0x173d30) },
+        Hue { fill: rgb(0xff8fc8), ink: rgb(0xffc2e2), on: rgb(0x4a1533) },
+    ],
+};
+
+impl Look {
+    pub fn of(c: &core_bot::store::Colors) -> Self {
+        use core_bot::store::Palette;
+        match c.palette {
+            Palette::Neutral => NEUTRAL,
+            Palette::Pastel => PASTEL,
+            Palette::Custom => Look { sides: [Hue::of(c.custom[0]), Hue::of(c.custom[1])], ..NEUTRAL },
+        }
+    }
+}
 
 /// TEXT at `alpha`: glass fills and hovers.
 pub fn wash(alpha: f32) -> Color32 {
@@ -62,21 +153,41 @@ pub fn display(size: f32) -> FontId {
     FontId::new(size, display_family())
 }
 
-/// Bahnschrift ships with Windows 10 (1709) and later. It's read from the
-/// system, not bundled: Microsoft's licence doesn't allow redistributing it.
-fn bahnschrift() -> Option<Vec<u8>> {
+/// A font from Windows' own Fonts folder. Read, never bundled: Microsoft's
+/// licence doesn't allow redistributing these.
+fn system_font(file: &str) -> Option<Vec<u8>> {
     let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
-    std::fs::read(std::path::Path::new(&windir).join("Fonts").join("bahnschrift.ttf")).ok()
+    std::fs::read(std::path::Path::new(&windir).join("Fonts").join(file)).ok()
 }
 
-/// Bahnschrift at three instances of its weight (300-700) and width (75-100)
-/// axes, with egui's own fonts behind it for anything it lacks. Without it,
-/// egui's fonts draw everything.
+pub fn emoji_family() -> FontFamily {
+    FontFamily::Name("emoji".into())
+}
+/// Windows' colour emoji, for the icons a streamer picks.
+pub fn emoji(size: f32) -> FontId {
+    FontId::new(size, emoji_family())
+}
+
+/// Bahnschrift (Windows 10 1709 and later) at three instances of its weight
+/// (300-700) and width (75-100) axes, then Segoe UI Emoji for colour emoji
+/// (egui draws its COLR glyphs in colour), then egui's own fonts for anything
+/// else. Without them, egui's fonts draw everything.
 pub fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
     let fallbacks = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let with = |key: Option<&str>| key.map(str::to_string).into_iter().chain(fallbacks.iter().cloned()).collect::<Vec<_>>();
-    let found = bahnschrift();
+    let emoji = system_font("seguiemj.ttf");
+    if let Some(bytes) = emoji {
+        f.font_data.insert("segoe-emoji".into(), Arc::new(FontData::from_owned(bytes)));
+    }
+    let has_emoji = f.font_data.contains_key("segoe-emoji");
+    let with = |key: Option<&str>| {
+        key.map(str::to_string)
+            .into_iter()
+            .chain(has_emoji.then(|| "segoe-emoji".to_string()))
+            .chain(fallbacks.iter().cloned())
+            .collect::<Vec<_>>()
+    };
+    let found = system_font("bahnschrift.ttf");
     if let Some(bytes) = &found {
         let at = |wght: f32, wdth: f32| {
             let tweak = FontTweak { coords: VariationCoords::new([("wght", wght), ("wdth", wdth)]), ..Default::default() };
@@ -90,6 +201,7 @@ pub fn fonts() -> FontDefinitions {
     f.families.insert(FontFamily::Proportional, with(key("bahn")));
     f.families.insert(bold_family(), with(key("bahn-bold")));
     f.families.insert(display_family(), with(key("bahn-display")));
+    f.families.insert(emoji_family(), with(None));
     f
 }
 
@@ -147,4 +259,36 @@ pub fn glass(painter: &egui::Painter, rect: Rect, strength: f32) {
     let top = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.center().y));
     painter.with_clip_rect(top.intersect(painter.clip_rect())).rect_filled(rect, r, wash(0.05 * strength));
     painter.rect_stroke(rect, r, Stroke::new(1.0, wash(0.08 * strength)), egui::StrokeKind::Inside);
+}
+
+/// Where a line of `font` goes so its capitals sit centred on `y`: the top
+/// of the galley. A line's own height includes room for descenders (g, y),
+/// so centring on it leaves capitals and digits sitting high.
+pub fn cap_top(painter: &egui::Painter, font: &FontId, y: f32) -> f32 {
+    let h = painter.layout_no_wrap("H".into(), font.clone(), TEXT);
+    y - if h.mesh_bounds.is_positive() { h.mesh_bounds.center().y } else { h.size().y / 2.0 }
+}
+
+/// Where a galley goes so its ink, not its advance box, is centred on `x`.
+pub fn ink_left(galley: &egui::Galley, x: f32) -> f32 {
+    x - if galley.mesh_bounds.is_positive() { galley.mesh_bounds.center().x } else { galley.size().x / 2.0 }
+}
+
+/// `Painter::text`, with vertical centres on the capitals and horizontal
+/// centres on the ink.
+pub fn text(painter: &egui::Painter, pos: Pos2, align: egui::Align2, text: impl ToString, font: FontId, color: Color32) -> Rect {
+    let g = painter.layout_no_wrap(text.to_string(), font.clone(), color);
+    let x = match align.x() {
+        egui::Align::Min => pos.x,
+        egui::Align::Center => ink_left(&g, pos.x),
+        egui::Align::Max => pos.x - g.size().x,
+    };
+    let y = match align.y() {
+        egui::Align::Min => pos.y,
+        egui::Align::Center => cap_top(painter, &font, pos.y),
+        egui::Align::Max => pos.y - g.size().y,
+    };
+    let rect = Rect::from_min_size(Pos2::new(x, y), g.size());
+    painter.galley(rect.min, g, color);
+    rect
 }

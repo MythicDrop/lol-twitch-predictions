@@ -12,6 +12,8 @@ core_bot = { package = "auto-predictions-core", path = "../core" }
 # egui draws the window itself: no web view, one native binary.
 eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "links", "clipboard"] }
 egui = "0.37"
+# Colour emoji (COLR glyphs) for the icons a streamer picks; off by default in epaint.
+epaint = { version = "0.37", features = ["color_fonts"] }
 egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 # fastframe: the shared foundation for native egui apps (https://fastframe.dev).
@@ -27,8 +29,9 @@ fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
-# SetDefaultDllDirectories, so DLLs loaded at runtime come only from System32.
-windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
+# SetDefaultDllDirectories, so DLLs loaded at runtime come only from System32;
+# and the local time zone, for the dates in Recent games.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Time"] }
 
 [profile.release]
 codegen-units = 1

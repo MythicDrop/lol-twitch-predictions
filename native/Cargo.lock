@@ -382,6 +382,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_extras",
+ "epaint",
  "fastframe-autostart",
  "fastframe-graphics",
  "fastframe-icons",
@@ -1535,6 +1536,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "log",
  "peniko",
+ "png 0.18.1",
  "skrifa",
  "smallvec",
  "vello_common",
@@ -4094,6 +4096,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
+ "png 0.18.1",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -4107,6 +4110,7 @@ dependencies = [
  "bytemuck",
  "glifo",
  "hashbrown 0.17.2",
+ "png 0.18.1",
  "vello_common",
 ]
 

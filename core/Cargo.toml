@@ -1,7 +1,7 @@
 [package]
 name = "auto-predictions-core"
 version = "0.2.0"
-description = "The bot behind Auto Predictions: League client polling, the prediction state machine, Twitch calls and saved state. No UI."
+description = "The bot behind Mythic Guess: League client polling, the prediction state machine, Twitch calls and saved state. No UI."
 license = "MIT"
 edition = "2021"
 publish = false

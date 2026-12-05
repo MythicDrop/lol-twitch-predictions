@@ -1,14 +1,14 @@
-# Auto Predictions for League
+# Mythic Guess
 
-Let your Twitch chat bet Channel Points on every League of Legends game, with no mods needed.
+**Auto predictions for League.** Let your Twitch chat predict every League of Legends game with Channel Points, with no mods needed.
 
-- **Champ select starts:** a "Will I win this game?" prediction opens for your viewers (Win / Lose). Or bet on your kills or deaths instead: "Will I get 10+ kills?" (Yes / No).
+- **Champ select starts:** a "Will I win this game?" prediction opens for your viewers (Win / Lose). Or ask about your kills or deaths instead: "Will I get 10+ kills?" (Yes / No).
 - **The game ends:** it pays out automatically, using League's own post-game results.
 - **Remake, dodge or crash:** the prediction is canceled and everyone gets their points back.
 
 It's a small Windows app that runs next to the League client. There's nothing to configure, and no server or account to create.
 
-> Viewers bet Twitch Channel Points, which aren't real money. This app never touches real money.
+> Predictions use Twitch Channel Points, which can't be bought or cashed out. No real money is involved, and the app never touches any.
 
 ## What you need
 
@@ -30,14 +30,18 @@ That's it. Keep the app open while you stream.
 
 ## While you stream
 
-The app shows the live bet as a scoreboard: 🏆 Win faces 💀 Lose (or ✅ Yes faces ❌ No on a kills or deaths bet), each glowing in its own colour as brightly as its share of the points, with that share as a big number whose digits roll when it changes. The middle says how long betting stays open, then LOCKED, then FINAL. At the end the winning side stays lit, the losing side goes grey, and the points chat bet show under the winner. Along the bottom, 👥 counts how many viewers picked each side. Recent games list how each one went and how much chat bet.
+The app shows the live prediction as a meter: a half dial fills from the left in 🏆 Win's colour and from the right in 💀 Lose's (✅ Yes and ❌ No on a kills or deaths prediction), and a needle points at the split. The badge on top says who leads and by how much, and its number rolls when it changes. The middle says how long the prediction stays open, then LOCKED, then FINAL, and under it are the points in play. At the end only the winning side stays lit. A tag under each side's emblem says how many viewers voted for it. Under the card are the next game's prediction, a pause button, and the last week of games, grouped by stream (a 3-hour gap starts a new one), with how each one went and how many points chat put in.
+
+The colours are yours: in **Settings → Colors** pick Neutral (graphite, blue and red), Pastel (periwinkle, mint and pink), or Custom to choose each side's colour. The window and the stream overlay both use them.
+
+The icons are yours too: in **Settings → Icons** click any box (Win, Lose, Yes, No, Kills, Deaths or Points), press **Win + .** and pick an emoji. Clear a box to get its default back.
 
 - **It won't cost you FPS:** the app runs at below-normal priority so League always comes first, and its window draws nothing while nothing changes (no looping animations). Idle, it uses about half a percent of one CPU core.
-- **Show it on stream:** click 📺 (top right, next to ⚙️ Settings) to open a window with just the scoreboard. In OBS add a **Window Capture** of "Prediction overlay". OBS can't capture a see-through window, so to cut out the card, click the overlay and press **G** to put it on green, then add a **Chroma Key** filter in OBS. Don't minimize the overlay window while it's captured.
+- **Show it on stream:** click **Overlay** (top right, next to ⚙️ Settings; its light is green while the overlay is showing) to open a window with just the scoreboard. Around the card the window is see-through. In OBS add a **Game Capture** source, set **Mode** to *Capture specific window*, pick "Prediction overlay", and tick **Allow Transparency**: the card sits straight on your stream. If your setup shows a black box instead, click the overlay and press **G** to put it on green, then capture it with **Window Capture** and add a **Chroma Key** filter. Don't minimize the overlay window while it's captured. Between games the overlay shows **NEXT GAME** and the coming question. When no prediction is coming (Twitch not connected, League closed, predictions paused, or a game mode that's off) it shows nothing, so setup problems never reach your stream; the Overlay light turns amber, and hovering it says why.
 - **Refund a prediction:** press and hold **Hold to refund** for about a second. Everyone gets their points back. (Holding prevents accidental refunds mid-game.)
-- **Next game:** pick what chat bets on: Win or lose, **Kills** (N or more) or **Deaths** (N or more). Kills and deaths are read from League's end-of-game screen, and nothing is read while you play. If they can't be read, everyone gets their points back.
+- **Next game:** pick what chat predicts: Win or lose, **Kills** (N or more) or **Deaths** (N or more). Kills and deaths are read from League's end-of-game screen, and nothing is read while you play. If they can't be read, everyone gets their points back.
 - **Pause:** click **Pause** on the main screen and no predictions open until you click **Resume**. A prediction that's already open still pays out.
-- **Settings** (⚙️, top right): the question viewers see, the two answers for a Win or lose bet (Win and Lose unless you change them, up to 25 characters), how long betting stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (opens minimized when you sign in), **Get updates automatically** and **Remove all my data**.
+- **Settings** (⚙️, top right): the question viewers see, the two answers for a Win or lose prediction (Win and Lose unless you change them, up to 25 characters), how long the prediction stays open, which game modes get predictions (ARAM and custom games are off by default), **Start with Windows** (opens minimized when you sign in), **Get updates automatically** and **Remove all my data**.
 - **Updates:** once a day the app checks for a new version and downloads it in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. If the new version doesn't start, the app puts the old one back.
 - **Already running your own prediction?** The app leaves that game alone and picks up again next game.
 
@@ -50,7 +54,7 @@ If you don't open the app for 30 days, Twitch signs it out (a Twitch rule for ap
 | Ready check accepted or declined | nothing (only champ select opens a prediction) |
 | Champ select, ranked or normal | a prediction opens |
 | Someone dodges | canceled, points refunded |
-| The game ends | paid out to **Win** or **Lose** (or **Yes** / **No** for a kills or deaths bet) |
+| The game ends | paid out to **Win** or **Lose** (or **Yes** / **No** for a kills or deaths prediction) |
 | Remake | canceled, points refunded (checked *before* win/lose) |
 | League crashes and you reconnect | stays open and pays out normally |
 | League crashes and doesn't come back within 90 seconds | canceled, points refunded |
@@ -86,16 +90,16 @@ core/src/           the bot, with no window (crate auto-predictions-core)
 native/src/         the window (crate auto-predictions)
   main.rs           starts the bot on its own thread and opens the window
   screens.rs        setup, sign-in code, main screen, Settings, Next game, overlay
-  board.rs          the scoreboard card: both sides, rolling numbers, the payout
-  emoji.rs          Twemoji pictures, and their greyed-out copies
-  theme.rs          colors, type (Bahnschrift, read from Windows) and gradients
+  board.rs          the meter card: the dial, the badge, the pot and the vote tags
+  emoji.rs          Twemoji pictures, Windows emoji defaults, and the icons you pick
+  theme.rs          the palettes (Neutral, Pastel, Custom), type (Bahnschrift, read from Windows)
   update.rs         daily update check and Restart to update (fastframe-update)
 native/assets/      Twemoji, the icons (see THIRD-PARTY-NOTICES.md)
                     and update-public-key.hex, the key releases are signed with
 native/packaging/   auto-predictions-portable.txt, shipped next to the .exe
 ```
 
-**Tests:** `cargo test` in `core/` and in `native/`. The bot tests play through whole games against a fake League client and a fake Twitch: wins, remakes, dodges, crashes, restarts, kills and deaths bets, and API failures.
+**Tests:** `cargo test` in `core/` and in `native/`. The bot tests play through whole games against a fake League client and a fake Twitch: wins, remakes, dodges, crashes, restarts, kills and deaths predictions, and API failures.
 
 **Build:** you need Rust 1.98 or newer and the Microsoft C++ Build Tools.
 
@@ -119,7 +123,7 @@ On Windows, if linking fails with `LNK1104`, your checkout path is too long. Set
 
 ## Disclaimer
 
-Auto Predictions for League isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+Mythic Guess isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
 
 Not affiliated with or endorsed by Twitch. The League client API is unofficial and can change with any patch. This app only reads from it.
 

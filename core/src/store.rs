@@ -108,9 +108,69 @@ impl Bet {
     }
 }
 
+/// The window's and the overlay's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Palette {
+    /// Graphite, blue for the first side and red for the second.
+    #[default]
+    Neutral,
+    /// Periwinkle, mint and pink.
+    Pastel,
+    /// Graphite, with each side's colour picked by the streamer.
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Colors {
+    pub palette: Palette,
+    /// Custom's two side colours, first side first, as RGB.
+    pub custom: [[u8; 3]; 2],
+}
+
+impl Default for Colors {
+    fn default() -> Self {
+        Self { palette: Palette::Neutral, custom: [[84, 150, 255], [236, 84, 84]] }
+    }
+}
+
+/// The longest icon kept, in chars: enough for a family or flag emoji.
+pub const ICON_MAX: usize = 16;
+
+/// Icons the streamer picked in place of the defaults, as emoji text (from
+/// the Windows emoji panel, Win + .). Empty keeps the default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Icons {
+    pub win: String,
+    pub lose: String,
+    pub yes: String,
+    pub no: String,
+    pub kills: String,
+    pub deaths: String,
+    pub points: String,
+    pub viewers: String,
+}
+
+impl Icons {
+    pub fn all_mut(&mut self) -> [&mut String; 8] {
+        [&mut self.win, &mut self.lose, &mut self.yes, &mut self.no, &mut self.kills, &mut self.deaths, &mut self.points, &mut self.viewers]
+    }
+
+    fn sanitized(mut self) -> Self {
+        for s in self.all_mut() {
+            *s = s.trim().chars().take(ICON_MAX).collect();
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
+    pub colors: Colors,
+    pub icons: Icons,
     pub title: String,
     pub window_secs: u32,
     pub queues: Queues,
@@ -131,6 +191,8 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            colors: Colors::default(),
+            icons: Icons::default(),
             title: "Will I win this game?".into(),
             window_secs: 180,
             queues: Queues::default(),
@@ -152,6 +214,7 @@ impl AppSettings {
         self.window_secs = self.window_secs.clamp(WINDOW_MIN, WINDOW_MAX);
         self.twitch_client_id = self.twitch_client_id.trim().to_string();
         self.bet = self.bet.sanitized();
+        self.icons = self.icons.sanitized();
         let fix = |s: &str| s.trim().chars().take(LABEL_MAX).collect::<String>();
         let labels = [fix(&self.labels[0]), fix(&self.labels[1])];
         // Two answers, both named, and not the same: Twitch matches the
@@ -189,6 +252,24 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_settings_get_the_neutral_palette() {
+        let s: AppSettings = serde_json::from_str(r#"{"onboarded":true}"#).expect("parses");
+        assert_eq!(s.colors, Colors::default());
+        assert_eq!(s.colors.palette, Palette::Neutral);
+        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"custom","custom":[[1,2,3],[4,5,6]]}}"#).expect("parses");
+        assert_eq!(s.colors, Colors { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]] });
+    }
+
+    #[test]
+    fn icons_are_trimmed_and_short() {
+        let icons = Icons { win: "  🦀 ".into(), lose: "x".repeat(40), ..Default::default() };
+        let s = AppSettings { icons, ..Default::default() }.sanitized();
+        assert_eq!(s.icons.win, "🦀");
+        assert_eq!(s.icons.lose.chars().count(), ICON_MAX);
+        assert_eq!(s.icons.yes, "");
+    }
 
     #[test]
     fn sanitize_clamps_title_and_window() {

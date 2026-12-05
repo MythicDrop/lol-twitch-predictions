@@ -1,6 +1,6 @@
 # Threat model
 
-What Auto Predictions for League protects, from whom, and where the edges
+What Mythic Guess protects, from whom, and where the edges
 are. It answers TCASVS 5.0 V1.1, V1.3 and V1.4 (see
 [security-checklist.md](security-checklist.md)). Update it when the app
 gains a new connection, file, port or command-line flag.

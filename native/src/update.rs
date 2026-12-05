@@ -16,6 +16,8 @@ pub const SLUG: &str = "auto-predictions";
 pub const UPDATES: UpdateConfig = UpdateConfig {
     // The private half signs releases in CI and never enters the repository.
     publisher_key: Some(include_str!("../assets/update-public-key.hex")),
+    // The app's old name on purpose: the updater uses it to recognise
+    // installed copies (fastframe-update, detect.rs), so it stays.
     ..UpdateConfig::new("MythicDrop/lol-twitch-predictions", "Auto Predictions for League", SLUG, env!("CARGO_PKG_VERSION"))
 };
 
