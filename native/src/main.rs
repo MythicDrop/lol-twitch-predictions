@@ -9,6 +9,7 @@ mod emoji;
 mod screens;
 mod theme;
 mod update;
+mod tray;
 mod when;
 
 use core_bot::app::{self, Action, Changed, Core, Shared, Snapshot};
@@ -30,6 +31,7 @@ fastframe_icons::icons! {
         Minus => "minus",
         Plus => "plus",
         Twitch => "twitch",
+        X => "x",
     }
 }
 

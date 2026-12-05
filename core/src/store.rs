@@ -68,6 +68,14 @@ pub enum Bet {
 }
 
 impl Bet {
+    /// Surprise me: one of the three questions, from `roll`. Kills and deaths
+    /// keep this bet's number when it's one of them (10 kills, 5 deaths otherwise).
+    pub fn surprise(self, roll: u64) -> Bet {
+        let kills = if let Bet::Kills { n } = self { n } else { 10 };
+        let deaths = if let Bet::Deaths { n } = self { n } else { 5 };
+        [Bet::Win, Bet::Kills { n: kills }, Bet::Deaths { n: deaths }][(roll % 3) as usize]
+    }
+
     /// The question viewers see. Win uses the title from Settings.
     pub fn title(&self, win_title: &str) -> String {
         match self {
@@ -179,6 +187,13 @@ pub struct AppSettings {
     pub onboarded: bool,
     /// No predictions open while this is on.
     pub paused: bool,
+    /// Each game asks a random question (win, kills or deaths) instead of `bet`.
+    pub surprise: bool,
+    /// A Windows notification when a prediction opens and when it ends. Off by
+    /// default: a full-desktop capture would show it on stream.
+    pub notify: bool,
+    /// The version that last ran, so the window can say what's new after an update.
+    pub last_version: String,
     /// The two answers of a Win bet, as chat sees them (Win and Lose by default).
     pub labels: [String; 2],
     /// Check GitHub once a day for a new version and get it ready to install.
@@ -199,6 +214,9 @@ impl Default for AppSettings {
             bet: Bet::Win,
             onboarded: false,
             paused: false,
+            surprise: false,
+            notify: false,
+            last_version: String::new(),
             labels: ["Win".into(), "Lose".into()],
             auto_update: true,
             twitch_client_id: String::new(),
@@ -230,11 +248,12 @@ impl AppSettings {
     /// The answers the next prediction offers: the labels for a Win bet,
     /// Yes and No for kills or deaths.
     pub fn choices(&self) -> [String; 2] {
-        if self.bet.is_stat() {
-            self.bet.outcomes().map(String::from)
-        } else {
-            self.labels.clone()
-        }
+        self.choices_for(self.bet)
+    }
+
+    /// The answers `bet` offers.
+    pub fn choices_for(&self, bet: Bet) -> [String; 2] {
+        if bet.is_stat() { bet.outcomes().map(String::from) } else { self.labels.clone() }
     }
 
     pub fn machine(&self) -> MachineSettings {

@@ -62,7 +62,7 @@ impl Section {
             Section::Colors => "🎨",
             Section::Icons => "😎",
             Section::Prediction => "💬",
-            Section::Games => "🎮",
+            Section::Games => "⚔️",
             Section::Pc => "💻",
             Section::Twitch => "📺",
             Section::Data => "🗑️",
@@ -87,6 +87,22 @@ pub struct App {
     board: Scoreboard,
     sample: Scoreboard,
     demo: Demo,
+    /// The overlay shows the moving sample card, for placing it in OBS.
+    /// Turns itself off when a real prediction starts.
+    overlay_sample: bool,
+    /// Updated since the last run: this version, until the banner is closed.
+    whats_new: Option<String>,
+    /// The notification-area icon; `None` when Windows gave none, and then
+    /// closing the window quits, as before.
+    tray: Option<fastframe_tray::Tray>,
+    /// Hidden to the tray (closed while the tray is up).
+    hidden: bool,
+    /// Quit from the tray: the next close really closes.
+    quitting: bool,
+    /// Made the first time a notification is due.
+    notifier: Option<fastframe_notifications::Client>,
+    /// The prediction state last seen, to notify on a change.
+    notified_state: &'static str,
     hold_from: Option<f64>,
     hold_fired: bool,
     toast: Option<(String, f64)>,
@@ -162,6 +178,13 @@ impl App {
             board: Scoreboard::default(),
             sample: Scoreboard::default(),
             demo: Demo::new(),
+            overlay_sample: false,
+            whats_new: None,
+            tray: None,
+            hidden: false,
+            quitting: false,
+            notifier: None,
+            notified_state: "",
             hold_from: None,
             hold_fired: false,
             toast: None,
@@ -198,6 +221,14 @@ impl App {
                         let t = ctx.input(|i| i.time);
                         self.toast = Some((n.text.clone(), t + TOAST_SECS));
                     }
+                // After an update, say so once. A first install has nothing to compare.
+                let version = env!("CARGO_PKG_VERSION");
+                if s.settings.last_version != version {
+                    if !s.settings.last_version.is_empty() {
+                        self.whats_new = Some(version.to_string());
+                    }
+                    self.bridge.send(Action::SeenVersion(version.to_string()));
+                }
                 self.snap = Some(s);
             }
             None => {
@@ -347,16 +378,59 @@ impl eframe::App for App {
         [0.0; 4]
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.refresh(&ctx);
-        if std::mem::take(&mut self.start_minimized) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    /// Runs every frame, also while the window is minimized or hidden in the
+    /// tray (eframe then skips `ui`): the snapshot, the tray, closing to the
+    /// tray, and the notifications (fastframe-shell's docs, "Decide to hide
+    /// in `logic`").
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.refresh(ctx);
+        if self.tray.is_none() && self.snap.is_some() {
+            let bridge_ctx = self.bridge.ctx.clone();
+            self.tray = crate::tray::spawn(move || {
+                if let Some(c) = bridge_ctx.lock().ok().and_then(|c| c.clone()) {
+                    c.request_repaint();
+                }
+            });
+            if self.tray.is_none() {
+                // Tried once; closing quits, as without a tray.
+                self.quitting = true;
+            }
         }
-        if self.bridge.show.swap(false, Ordering::Relaxed) {
+        let tray_up = self.tray.as_ref().is_some_and(fastframe_tray::Tray::is_shown);
+        let mut show = self.bridge.show.swap(false, Ordering::Relaxed);
+        match self.tray.as_ref().and_then(crate::tray::asks) {
+            Some(crate::tray::Ask::Show) => show = true,
+            Some(crate::tray::Ask::Quit) => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
+        }
+        if std::mem::take(&mut self.start_minimized) {
+            if tray_up {
+                self.hidden = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+        }
+        // Closing hides to the tray, so predictions keep running; Quit is in its menu.
+        if ctx.input(|i| i.viewport().close_requested()) && tray_up && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.hidden = true;
+        }
+        if show {
+            self.hidden = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
+        self.notify_change();
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         let Some(snap) = self.snap.clone() else {
             ui.painter().rect_filled(ui.max_rect(), 0, theme::NEUTRAL.page[0]);
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -416,7 +490,7 @@ impl App {
                         ui.set_width(ui.available_width());
                         match (self.page, &snap.login) {
                             (Page::Settings, _) => self.settings_page(ui, snap, look),
-                            (Page::Bet, _) => self.bet_page(ui),
+                            (Page::Bet, _) => self.bet_page(ui, snap),
                             (_, Some(login)) => self.code_screen(ui, login),
                             _ if !snap.onboarded => self.setup_screen(ui, snap, look),
                             _ => self.main_screen(ui, snap, look),
@@ -463,10 +537,11 @@ impl App {
             let w = ui.painter().layout_no_wrap("Overlay".into(), bold(15.0), TEXT).size().x + 14.0 * 2.0 + 15.0;
             rx -= 8.0 + w;
             let b = Rect::from_min_size(pos2(rx, y - 16.0), vec2(w, 32.0));
-            let hidden = overlay_hidden(snap);
+            let hidden = overlay_hidden(snap).filter(|_| !self.overlay_sample);
             let tip = match (self.overlay, hidden) {
                 (false, _) => "Open the stream overlay".to_string(),
                 (true, Some(why)) => format!("Hidden on stream until {why}. Click to close it."),
+                (true, None) if self.overlay_sample => "Showing a sample card. Click to close the overlay.".to_string(),
                 (true, None) => "Close the stream overlay".to_string(),
             };
             let light = match (self.overlay, hidden) {
@@ -520,7 +595,7 @@ impl App {
         }
         rule_here(ui);
         let sub = if snap.league_connected { "Client found" } else { "Detected when it opens" };
-        let row = step_row(ui, Mark::Emoji(Emoji::Game), "Open League", sub);
+        let row = step_row(ui, Mark::Emoji(Emoji::Swords), "Open League", sub);
         done_mark(ui, row, if snap.league_connected { "Found" } else { "Not open" }, snap.league_connected);
 
         ui.add_space(24.0);
@@ -599,6 +674,9 @@ fn status(snap: &Snapshot) -> Status {
     if snap.settings.paused && matches!(p.state, "idle" | "skipped") {
         return s("Paused", None);
     }
+    if snap.skip_next && matches!(p.state, "idle" | "skipped") {
+        return s("Skipping", Some("Your next game gets no prediction".into()));
+    }
     match p.state {
         "open" | "locked" | "awaiting" => Status { live: true, ..s("", None) },
         "won" | "lost" => s("", None),
@@ -626,6 +704,8 @@ fn overlay_hidden(snap: &Snapshot) -> Option<&'static str> {
         Some("League is open")
     } else if snap.settings.paused {
         Some("you resume predictions")
+    } else if snap.skip_next {
+        Some("the game you're skipping is over")
     } else if p.state == "skipped" {
         Some("a game mode that's on in Settings starts")
     } else if p.state == "manual" {
@@ -645,7 +725,7 @@ fn overlay_board_of(snap: &Snapshot) -> Option<Board> {
     let mut b = board_of(snap);
     if b.phase == Phase::Idle {
         b.word = "Next game".into();
-        b.note = Some(snap.settings.bet.title(&snap.settings.title));
+        b.note = Some(if snap.settings.surprise { "A surprise question".into() } else { snap.settings.bet.title(&snap.settings.title) });
         b.waiting = true;
     }
     Some(b)
@@ -688,6 +768,9 @@ fn board_of(snap: &Snapshot) -> Board {
     }
 }
 
+/// This project's releases, for What's new.
+const RELEASES: &str = "https://github.com/MythicDrop/lol-twitch-predictions/releases";
+
 /// Where bug reports go.
 const BUG_REPORTS: &str = "https://x.com/mythicgodx";
 
@@ -697,6 +780,9 @@ const RIOT_DISCLAIMER: &str = "Mythic Guess isn't endorsed by Riot Games and doe
 fn bug_details() -> String {
     format!("Mythic Guess {}\n\nRecent log:\n{}", env!("CARGO_PKG_VERSION"), core_bot::log::tail(40))
 }
+
+/// Surprise me's picture.
+const SURPRISE: &str = "🎲";
 
 fn bet_short(b: &Bet) -> String {
     match b {
@@ -714,6 +800,7 @@ impl App {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         self.twitch_alert(ui, snap, look);
+        self.whats_new_banner(ui, look);
         let rect = card_rect(ui, 1.0, &b);
         self.board.show(ui, rect, &b, look, &snap.settings.icons);
         ui.add_space(16.0);
@@ -723,6 +810,14 @@ impl App {
             ui.add_space(16.0);
         } else {
             self.hold_from = None;
+            // While the overlay is open: a sample card on it, to place it in OBS.
+            if self.overlay {
+                let text = if self.overlay_sample { "Stop the overlay sample" } else { "Show a sample on the overlay" };
+                if pill(ui, text, None, Kind::Quiet, true, true).on_hover_text("A moving sample card, to place the overlay in OBS. It stops by itself when a prediction opens.").clicked() {
+                    self.overlay_sample = !self.overlay_sample;
+                }
+                ui.add_space(16.0);
+            }
         }
 
         // The next game's bet, and Pause. Pausing stops the next prediction,
@@ -754,6 +849,60 @@ impl App {
 
     /// One panel: the next game's bet (opens its page) and a round Pause,
     /// or Play while paused.
+    /// A notification when a prediction opens and when it ends, if turned on.
+    fn notify_change(&mut self) {
+        let Some(snap) = &self.snap else { return };
+        let p = &snap.prediction;
+        let state = p.state;
+        let before = std::mem::replace(&mut self.notified_state, state);
+        if before.is_empty() || before == state || !snap.settings.notify {
+            return;
+        }
+        let question = p.title.clone().unwrap_or_default();
+        let (title, body) = match state {
+            "open" => ("Prediction open", question),
+            "won" | "lost" => {
+                let first = state == "won";
+                let winner = p.labels.as_ref().map(|l| l[usize::from(!first)].clone()).unwrap_or_default();
+                ("Prediction paid out", if winner.is_empty() { question } else { format!("{question} {winner}") })
+            }
+            "refunded" => ("Prediction refunded", p.reason.clone().unwrap_or(question)),
+            _ => return,
+        };
+        if self.notifier.is_none() {
+            self.notifier = crate::tray::notifier(core_bot::app::APP_ID);
+        }
+        if let Some(n) = &self.notifier {
+            crate::tray::notify(n, title, &body);
+        }
+    }
+
+    /// After an update: the new version, a link to its release notes, and a
+    /// close button. Shown on the first run of each new version.
+    fn whats_new_banner(&mut self, ui: &mut Ui, look: &Look) {
+        let Some(version) = self.whats_new.clone() else { return };
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
+        let p = ui.painter().clone();
+        let round = CornerRadius::same(20);
+        p.rect_filled(r, round, look.panel);
+        p.rect_stroke(r, round, egui::Stroke::new(2.0, look.pill_rim), egui::StrokeKind::Inside);
+        crate::emoji::paint_text(ui, "🎉", pos2(r.left() + 30.0, r.center().y), 26.0, false);
+        let close = Rect::from_center_size(pos2(r.right() - 28.0, r.center().y), Vec2::splat(32.0));
+        if icon_button(ui, close, "whats-new-close", Icon::X, "Close").clicked() {
+            self.whats_new = None;
+        }
+        let size = pill_size(ui, "What's new", false);
+        let link = Rect::from_min_size(pos2(close.left() - 6.0 - size.x, r.center().y - size.y / 2.0), size);
+        let resp = ui.interact(link, ui.scope_id().with("whats-new"), Sense::click());
+        paint_pill(ui, link, &resp, "What's new", None, Kind::Quiet, true, 0.0);
+        if resp.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{RELEASES}/tag/v{version}")));
+        }
+        let clip = Rect::from_min_max(r.min, pos2(link.left() - 8.0, r.bottom()));
+        theme::text(&p.with_clip_rect(clip), pos2(r.left() + 56.0, r.center().y), Align2::LEFT_CENTER, format!("Updated to {version}"), bold(M), TEXT);
+        ui.add_space(12.0);
+    }
+
     /// Across the top when Twitch can't run predictions: what's wrong and the
     /// button that fixes it.
     fn twitch_alert(&mut self, ui: &mut Ui, snap: &Snapshot, look: &Look) {
@@ -813,7 +962,13 @@ impl App {
         let button = Rect::from_center_size(pos2(panel.right() - 12.0 - 26.0, panel.center().y), Vec2::splat(52.0));
         let bet = Rect::from_min_max(panel.min, pos2(button.left() - 8.0, panel.bottom()));
         let resp = ui.interact(bet, ui.scope_id().with("next-game"), Sense::click());
-        let label = bet_short(&snap.settings.bet);
+        let label = if snap.skip_next {
+            "Skipping".to_string()
+        } else if snap.settings.surprise {
+            "Surprise me".to_string()
+        } else {
+            bet_short(&snap.settings.bet)
+        };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Next game: {label}")));
         if resp.hovered() {
             p.rect_filled(panel, round, wash(0.04));
@@ -823,7 +978,11 @@ impl App {
         let disc = pos2(panel.left() + 14.0 + 26.0, panel.center().y);
         p.circle_filled(disc, 26.0, look.pill);
         p.circle_stroke(disc, 25.0, egui::Stroke::new(2.0, look.pill_rim));
-        emblem.paint_at(ui, &snap.settings.icons, disc, 28.0, false);
+        if snap.settings.surprise && !snap.skip_next {
+            crate::emoji::paint_text(ui, SURPRISE, disc, 28.0, false);
+        } else {
+            emblem.paint_at(ui, &snap.settings.icons, disc, 28.0, snap.skip_next);
+        }
         let tx = disc.x + 26.0 + 14.0;
         theme::text(&p, pos2(tx, panel.center().y - 12.0), Align2::LEFT_CENTER, "NEXT GAME", bold(12.0), look.dim);
         let r = theme::text(&p, pos2(tx, panel.center().y + 10.0), Align2::LEFT_CENTER, &label, bold(20.0), TEXT);
@@ -1140,6 +1299,15 @@ impl App {
             self.save();
         }
         para(ui, "Downloads new versions in the background. They install only when you restart.", FAINT);
+        ui.add_space(8.0);
+        let mut notify = self.draft.notify;
+        if toggle_row(ui, "Notify me", &mut notify) {
+            self.draft.notify = notify;
+            self.save();
+        }
+        para(ui, "A Windows notification when a prediction opens and when it ends. Leave it off if you capture your whole desktop on stream.", FAINT);
+        ui.add_space(8.0);
+        para(ui, "Closing the window keeps the app running in the notification area (bottom right, by the clock), so predictions keep going. Right-click its trophy to quit.", FAINT);
     }
 
     fn twitch_section(&mut self, ui: &mut Ui, snap: &Snapshot) {
@@ -1338,23 +1506,43 @@ impl App {
         para(ui, "Click a box, then press Win + . to pick any emoji. Clear a box to get its default back. Saved as you pick.", FAINT);
     }
 
-    fn bet_page(&mut self, ui: &mut Ui) {
+    fn bet_page(&mut self, ui: &mut Ui, snap: &Snapshot) {
         para(ui, "What chat predicts when your next game starts.", DIM);
         ui.add_space(24.0);
-        let sel = match self.draft.bet {
-            Bet::Win => 0,
-            Bet::Kills { .. } => 1,
-            Bet::Deaths { .. } => 2,
+        let sel = match (self.draft.surprise, self.draft.bet) {
+            (true, _) => 3,
+            (_, Bet::Win) => 0,
+            (_, Bet::Kills { .. }) => 1,
+            (_, Bet::Deaths { .. }) => 2,
         };
-        if let Some(i) = segments(ui, "kind", &["Win", "Kills", "Deaths"], Some(sel))
+        if let Some(i) = segments(ui, "kind", &["Win", "Kills", "Deaths", "Surprise"], Some(sel))
             && i != sel {
+                self.draft.surprise = i == 3;
                 self.draft.bet = match i {
                     0 => Bet::Win,
                     1 => Bet::Kills { n: self.last_n.0 },
-                    _ => Bet::Deaths { n: self.last_n.1 },
+                    2 => Bet::Deaths { n: self.last_n.1 },
+                    _ => self.draft.bet,
                 };
                 self.save();
             }
+
+        if self.draft.surprise {
+            ui.add_space(32.0);
+            rule_here(ui);
+            ui.add_space(24.0);
+            para(ui, "Each game, your chat sees one of", FAINT);
+            ui.add_space(8.0);
+            for roll in 0..3 {
+                let bet = self.draft.bet.surprise(roll);
+                let [a, b] = self.draft.choices_for(bet);
+                label_strong(ui, &bet.title(&self.draft.title));
+                para(ui, &format!("{a} or {b}"), DIM);
+                ui.add_space(10.0);
+            }
+            self.skip_row(ui, snap);
+            return;
+        }
 
         if let Bet::Kills { n } | Bet::Deaths { n } = self.draft.bet {
             ui.add_space(24.0);
@@ -1389,6 +1577,24 @@ impl App {
             "Starts with your next game. Kills and deaths come from the end-of-game screen; if they can't be read, everyone gets their points back.",
             FAINT,
         );
+        self.skip_row(ui, snap);
+    }
+
+    /// Skip this game: one game with no prediction, then back to normal.
+    fn skip_row(&mut self, ui: &mut Ui, snap: &Snapshot) {
+        ui.add_space(32.0);
+        rule_here(ui);
+        ui.add_space(24.0);
+        let (text, note) = if snap.skip_next {
+            ("Don't skip", "Your next game gets no prediction. After it, predictions come back by themselves.")
+        } else {
+            ("Skip just the next game", "No prediction for one game, then back to normal. Pause stops them until you resume.")
+        };
+        para(ui, note, FAINT);
+        ui.add_space(12.0);
+        if pill(ui, text, None, Kind::Quiet, true, true).clicked() {
+            self.bridge.send(Action::SkipNextGame(!snap.skip_next));
+        }
     }
 
     // -------------------------------------------------------- toast, overlay
@@ -1416,9 +1622,24 @@ impl App {
     /// green background on for chroma key.
     fn overlay_window(&mut self, ctx: &egui::Context, snap: &Snapshot, look: &Look) {
         if !self.overlay {
+            self.overlay_sample = false;
             return;
         }
-        let b = overlay_board_of(snap);
+        let real = overlay_board_of(snap);
+        if real.as_ref().is_some_and(|b| b.phase != Phase::Idle) {
+            self.overlay_sample = false;
+        }
+        let b = if self.overlay_sample {
+            let t = ctx.input(|i| i.time);
+            if t - self.demo.last >= 2.0 {
+                self.demo.step();
+                self.demo.last = t;
+            }
+            ctx.request_repaint_after(Duration::from_secs_f64((2.0 - (t - self.demo.last)).max(0.05)));
+            Some(self.demo.board())
+        } else {
+            real
+        };
         let icons = self.icons(snap);
         let (board, chroma, open) = (&mut self.overlay_board, &mut self.chroma, &mut self.overlay);
         ctx.show_viewport_immediate(

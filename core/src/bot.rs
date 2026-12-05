@@ -20,6 +20,12 @@ const HISTORY_MAX: usize = 50;
 /// Recent games older than this are dropped.
 const HISTORY_DAYS: u64 = 7;
 
+/// A number that differs each call, for Surprise me. Not for anything secret.
+fn roll() -> u64 {
+    use std::hash::{BuildHasher, RandomState};
+    RandomState::new().hash_one(std::time::SystemTime::now())
+}
+
 /// Keeps the last `HISTORY_MAX` games from the past `HISTORY_DAYS` days.
 pub fn prune_history(history: &mut Vec<HistoryEntry>, now_ms: u64) {
     let cutoff = now_ms.saturating_sub(HISTORY_DAYS * 24 * 60 * 60 * 1000);
@@ -144,6 +150,8 @@ pub struct Persisted {
     pub open: Option<Open>,
     pub pending: Vec<Job>,
     pub history: Vec<HistoryEntry>,
+    /// Skip this game: no prediction at the next champ select, then back to normal.
+    pub skip_next: bool,
 }
 
 // ---------------------------------------------------------------- the UI ---
@@ -280,6 +288,8 @@ pub struct Bot<L: League, P: PredictionApi> {
     awaiting_since: Option<f64>,
     retry_create: bool,
     needs_reconcile: bool,
+    /// A champ select was skipped for `skip_next`; the skip is spent once that game starts.
+    skipping: bool,
     current_queue: String,
     shown: Shown,
     shown_until: f64,
@@ -331,6 +341,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
             awaiting_since: None,
             retry_create: false,
             needs_reconcile,
+            skipping: false,
             current_queue: "League game".into(),
             shown: Shown::Nothing,
             shown_until: 0.0,
@@ -352,6 +363,15 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
 
     fn persist(&mut self) {
         (self.save)(&self.data);
+    }
+
+    /// Skip this game (or undo it), from the window.
+    pub fn set_skip_next(&mut self, on: bool) {
+        if !on {
+            self.skipping = false;
+        }
+        self.data.skip_next = on;
+        self.persist();
     }
 
     fn twitch_ready(&self) -> bool {
@@ -474,10 +494,25 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
             self.shown = Shown::Nothing;
         }
 
+        // The skipped game started, so the skip is spent; a dodge keeps it.
+        if self.skipping && matches!(phase, GameflowPhase::GameStart | GameflowPhase::InProgress) {
+            self.skipping = false;
+            self.data.skip_next = false;
+            self.persist();
+        }
+
         if phase == GameflowPhase::ChampSelect {
             if self.settings.paused {
                 crate::log!("[bot] paused; no prediction this game");
                 self.show(Shown::Skipped("Predictions are paused.".into()), now, 5400.0);
+                return;
+            }
+            if self.data.skip_next {
+                if !self.skipping {
+                    crate::log!("[bot] skipping this game, as asked");
+                }
+                self.skipping = true;
+                self.show(Shown::Skipped("Skipping this game, as you asked.".into()), now, 5400.0);
                 return;
             }
             if !self.twitch_ready() {
@@ -624,7 +659,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
 
     async fn do_create(&mut self, now: f64) {
         self.retry_create = false;
-        let bet = self.settings.bet;
+        let bet = if self.settings.surprise { self.settings.bet.surprise(roll()) } else { self.settings.bet };
         let title = bet.title(&self.settings.title);
         let window = self.settings.window_secs;
         let ready = self.twitch_ready();
@@ -634,7 +669,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
             self.retry_create = true;
             return;
         };
-        let choices = self.settings.choices();
+        let choices = self.settings.choices_for(bet);
         let answers: Vec<&str> = choices.iter().map(String::as_str).collect();
         match tw.create(&title, &answers, window).await {
             Ok(c) => {
@@ -1286,6 +1321,34 @@ mod tests {
         assert!(w.tw.calls().is_empty());
         let v = w.bot.view(w.now);
         assert_eq!((v.state, v.reason.as_deref()), ("skipped", Some("Predictions are paused.")));
+    }
+
+    #[tokio::test]
+    async fn skip_this_game_skips_one_game_and_survives_a_dodge() {
+        let mut w = World::new();
+        w.bot.set_skip_next(true);
+        w.go("ChampSelect").await;
+        assert!(w.tw.calls().is_empty());
+        let v = w.bot.view(w.now);
+        assert_eq!((v.state, v.reason.as_deref()), ("skipped", Some("Skipping this game, as you asked.")));
+        // A dodge: the skip waits for a game that really starts.
+        w.go("Lobby").await;
+        w.go("ChampSelect").await;
+        assert!(w.tw.calls().is_empty());
+        w.go("InProgress").await;
+        assert!(!w.saved().skip_next);
+        w.go("EndOfGame").await;
+        w.go("Lobby").await;
+        // The next game is back to normal.
+        w.go("ChampSelect").await;
+        assert_eq!(w.tw.calls().len(), 1);
+    }
+
+    #[test]
+    fn surprise_picks_each_question_and_keeps_the_number() {
+        let b = Bet::Kills { n: 15 };
+        assert_eq!([0, 1, 2].map(|r| b.surprise(r)), [Bet::Win, Bet::Kills { n: 15 }, Bet::Deaths { n: 5 }]);
+        assert_eq!(Bet::Win.surprise(4), Bet::Kills { n: 10 });
     }
 
     #[tokio::test]

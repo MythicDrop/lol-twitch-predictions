@@ -23,6 +23,12 @@ fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 fastframe-autostart = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 fastframe-instance = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+# The notification-area icon (close hides the window there) and the
+# "prediction open / ended" notifications.
+fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+fastframe-notifications = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
+# Encodes the notifications' logo; the version fastframe-notifications uses.
+png = "0.18"
 fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0", features = ["reqwest"] }
 # The updater's HTTP client: the same reqwest 0.12 and TLS as core, blocking
 # because the updater runs on its own thread.

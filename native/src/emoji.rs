@@ -16,17 +16,15 @@ pub enum Emoji {
     Skull,
     Swords,
     Headstone,
-    Game,
     Gear,
     Tv,
 }
 
-const ALL: [(Emoji, &str, &[u8]); 7] = [
+const ALL: [(Emoji, &str, &[u8]); 6] = [
     (Emoji::Trophy, "trophy", include_bytes!("../assets/emoji/trophy.svg")),
     (Emoji::Skull, "skull", include_bytes!("../assets/emoji/skull.svg")),
     (Emoji::Swords, "swords", include_bytes!("../assets/emoji/swords.svg")),
     (Emoji::Headstone, "headstone", include_bytes!("../assets/emoji/headstone.svg")),
-    (Emoji::Game, "game", include_bytes!("../assets/emoji/game.svg")),
     (Emoji::Gear, "gear", include_bytes!("../assets/emoji/gear.svg")),
     (Emoji::Tv, "tv", include_bytes!("../assets/emoji/tv.svg")),
 ];

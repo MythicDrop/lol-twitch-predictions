@@ -65,6 +65,8 @@ pub struct Snapshot {
     pub prediction: PredictionView,
     pub settings: AppSettings,
     pub history: Vec<HistoryEntry>,
+    /// Skip this game is on: the next champ select opens nothing.
+    pub skip_next: bool,
     pub notice: Option<Notice>,
     /// Everything was deleted; the window exits.
     pub removed: bool,
@@ -150,6 +152,7 @@ impl Core {
             prediction: self.bot.view(now()),
             settings: self.bot.settings.clone(),
             history: self.bot.data.history.clone(),
+            skip_next: self.bot.data.skip_next,
             notice: self.notice.clone(),
             removed: self.removed,
         }
@@ -168,6 +171,10 @@ pub enum Action {
     /// Boxed: the settings are much bigger than any other action.
     SaveSettings(Box<AppSettings>),
     DisconnectTwitch,
+    /// Skip this game (true), or undo it.
+    SkipNextGame(bool),
+    /// The window ran this version; it says what's new when it changes.
+    SeenVersion(String),
     /// Sign out of Twitch, then delete the data folder (TCASVS V3.3.5).
     /// Refused while a prediction is live, so chat's points are never stuck.
     RemoveAllData,
@@ -204,12 +211,22 @@ pub async fn perform(shared: &Shared, changed: &Changed, action: Action) {
                 queues: next.queues,
                 bet: next.bet,
                 paused: next.paused,
+                surprise: next.surprise,
+                notify: next.notify,
                 labels: next.labels,
                 auto_update: next.auto_update,
                 ..c.bot.settings.clone()
             };
             c.bot.settings = s.sanitized();
             c.save_settings();
+        }
+        Action::SkipNextGame(on) => shared.lock().await.bot.set_skip_next(on),
+        Action::SeenVersion(v) => {
+            let mut c = shared.lock().await;
+            if c.bot.settings.last_version != v {
+                c.bot.settings.last_version = v;
+                c.save_settings();
+            }
         }
         Action::DisconnectTwitch => {
             let mut c = shared.lock().await;
