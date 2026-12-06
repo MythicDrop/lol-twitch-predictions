@@ -1502,6 +1502,48 @@ impl App {
                 ui.ctx().request_repaint_after(Duration::from_secs_f64(0.3 - (t - at)));
             }
         }
+        // The card's font: small tiles, three to a row, each showing a
+        // number in its own font with its name under it.
+        ui.add_space(12.0);
+        eyebrow(ui, "FONT");
+        const FONTS: [(theme::Font, &str); 6] = [
+            (theme::Font::Classic, "Classic"),
+            (theme::Font::Bubbly, "Bubbly"),
+            (theme::Font::Chunky, "Chunky"),
+            (theme::Font::Arcade, "Arcade"),
+            (theme::Font::Wide, "Wide"),
+            (theme::Font::Esports, "Esports"),
+        ];
+        let w = (ui.available_width() - 2.0 * gap) / 3.0;
+        for row in FONTS.chunks(3) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for &(font, name) in row {
+                    let on = self.draft.colors.font == font;
+                    let (cell, resp) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
+                    let p = ui.painter();
+                    let round = CornerRadius::same(18);
+                    let fill = look.card[0];
+                    p.rect_filled(cell, round, if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
+                    p.rect_stroke(cell, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { ink_text() } else { look.pill_rim }), egui::StrokeKind::Inside);
+                    // At most 28 px, smaller where a wide font needs it to fit inside the tile.
+                    let wide = p.layout_no_wrap("29,650".into(), theme::card_font(font, 28.0), look.text).size().x;
+                    let size = 28.0 * ((cell.width() - 28.0) / wide).min(1.0);
+                    theme::text(p, pos2(cell.center().x, cell.top() + 34.0), Align2::CENTER_CENTER, "29,650", theme::card_font(font, size), look.text);
+                    theme::text(p, pos2(cell.center().x, cell.top() + 64.0), Align2::CENTER_CENTER, name, bold(14.0), look.dim);
+                    if resp.hovered() && !on {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if resp.clicked() && !on {
+                        self.draft.colors.font = font;
+                        self.save();
+                    }
+                }
+            });
+            ui.add_space(gap);
+        }
+        ui.add_space(4.0);
         para(ui, "Saved as you pick. The app and the stream overlay both use these.", ink_faint());
     }
 

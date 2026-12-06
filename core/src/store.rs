@@ -140,6 +140,25 @@ pub enum Palette {
     Custom,
 }
 
+/// The overlay card's font, for its numbers and words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Font {
+    /// Condensed Bahnschrift, from Windows.
+    #[default]
+    Classic,
+    /// Fredoka: round and soft.
+    Bubbly,
+    /// Lilita One: heavy and cartoony.
+    Chunky,
+    /// Bungee: capitals, like a sign.
+    Arcade,
+    /// Unbounded: wide.
+    Wide,
+    /// Chakra Petch: angular.
+    Esports,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Colors {
@@ -148,11 +167,13 @@ pub struct Colors {
     pub custom: [[u8; 3]; 2],
     /// Custom's card colour, as RGB. The window around it follows.
     pub card: [u8; 3],
+    /// The card's font. Settings saved before it existed get Classic.
+    pub font: Font,
 }
 
 impl Default for Colors {
     fn default() -> Self {
-        Self { palette: Palette::Neutral, custom: [[84, 150, 255], [236, 84, 84]], card: [0x25, 0x26, 0x2c] }
+        Self { palette: Palette::Neutral, custom: [[84, 150, 255], [236, 84, 84]], card: [0x25, 0x26, 0x2c], font: Font::Classic }
     }
 }
 
@@ -292,7 +313,7 @@ mod tests {
         assert_eq!(s.colors.palette, Palette::Neutral);
         let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"custom","custom":[[1,2,3],[4,5,6]]}}"#).expect("parses");
         // Saved before the card colour existed: it gets the default card.
-        assert_eq!(s.colors, Colors { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]], card: Colors::default().card });
+        assert_eq!(s.colors, Colors { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]], card: Colors::default().card, font: Font::Classic });
         let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"monochrome","card":[9,8,7]}}"#).expect("parses");
         assert_eq!((s.colors.palette, s.colors.card), (Palette::Monochrome, [9, 8, 7]));
         // A palette that was removed opens in Neutral and keeps the rest.
@@ -300,6 +321,8 @@ mod tests {
         assert_eq!((s.colors.palette, s.colors.card), (Palette::Neutral, [9, 8, 7]));
         let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"navy"}}"#).expect("parses");
         assert_eq!(s.colors.palette, Palette::Navy);
+        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"navy","font":"bubbly"}}"#).expect("parses");
+        assert_eq!((s.colors.palette, s.colors.font), (Palette::Navy, Font::Bubbly));
     }
 
     #[test]

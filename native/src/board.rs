@@ -18,7 +18,7 @@
 
 use crate::emoji::Slot;
 use core_bot::store::Icons;
-use crate::theme::{self, display, Look};
+use crate::theme::{self, Look};
 use core_bot::bot::PredictionView;
 use egui::epaint::RectShape;
 use egui::{pos2, vec2, Align2, Color32, ColorImage, CornerRadius, Mesh, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2};
@@ -291,9 +291,9 @@ impl Roll {
     /// and the whole placed so the area-weighted middle of the ink, not the
     /// box, sits on `center`. Digits roll inside their own ink height, so a
     /// rolling one never shows above or below the number.
-    fn paint(&self, painter: &egui::Painter, center: Pos2, size: f32, color: Color32, now: f64) {
-        let font = display(size);
-        let small = display(size * 0.55);
+    fn paint(&self, painter: &egui::Painter, center: Pos2, size: f32, color: Color32, now: f64, look: &Look) {
+        let font = look.card_font(size);
+        let small = look.card_font(size * 0.55);
         let digit = painter.layout_no_wrap("0".into(), font.clone(), color);
         let (digit_w, line_h) = (digit.size().x, digit.size().y);
         // The digits' ink, top to bottom, inside their line.
@@ -450,6 +450,30 @@ fn paint_tabular(painter: &egui::Painter, text: &str, font: &egui::FontId, color
     }
 }
 
+/// `size`, or smaller so text `natural` wide at `size` fits in `room`. Text
+/// width scales with its size, so this fits in one step; 2% spare covers
+/// rounding in glyph advances.
+fn fit(size: f32, natural: f32, room: f32) -> f32 {
+    if natural > room && natural > 0.0 { size * room / natural * 0.98 } else { size }
+}
+
+/// How wide `Roll::paint` draws `text` at `size`: digits in the width of a
+/// 0, anything else at the smaller size.
+fn roll_width(painter: &egui::Painter, text: &str, size: f32, look: &Look) -> f32 {
+    let digit = painter.layout_no_wrap("0".into(), look.card_font(size), Color32::WHITE).size().x;
+    text.chars()
+        .map(|c| if c.is_ascii_digit() { digit } else { painter.layout_no_wrap(c.to_string(), look.card_font(size * 0.55), Color32::WHITE).size().x })
+        .sum()
+}
+
+/// The widest the word pill's words can be: the pill stays between the two
+/// emblems at their biggest (popping at 1.16 times), with 8 pt to spare.
+const PILL_ROOM: f32 = NOMINAL.x - 2.0 * (52.0 + 44.0 * 1.16 + 8.0) - 40.0;
+/// The widest a vote count can be: its tag (24 pt wider) stays 8 pt inside the card.
+const TAG_ROOM: f32 = 2.0 * (52.0 - 8.0) - 24.0;
+/// The widest the dial's number can be inside the hub.
+const HUB_ROOM: f32 = 2.0 * HUB - 44.0;
+
 fn chip(painter: &egui::Painter, c: Pos2, size: Vec2, fill: Color32, edge: Color32, s: f32) -> Rect {
     let r = Rect::from_center_size(c, size);
     let round = CornerRadius::same((r.height() / 2.0).min(255.0) as u8);
@@ -578,10 +602,10 @@ impl Scoreboard {
         }
         // The question across the top, cut short with an ellipsis if it's long.
         if let Some(t) = &b.title {
-            let mut job = egui::text::LayoutJob::simple_singleline(t.clone(), display(30.0 * s), look.text);
+            let mut job = egui::text::LayoutJob::simple_singleline(t.clone(), look.card_font(30.0 * s), look.text);
             job.wrap = egui::text::TextWrapping { max_width: (NOMINAL.x - 48.0) * s, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
             let g = painter.layout_job(job);
-            let font = display(30.0 * s);
+            let font = look.card_font(30.0 * s);
             painter.galley(pos2(c.x - g.size().x / 2.0, theme::cap_top(&painter, &font, at(CX, 30.0).y)), g, look.text);
         }
         let hub = sector(c, pi, 0.0, HUB * s, 0.0);
@@ -610,13 +634,16 @@ impl Scoreboard {
             // In the leader's colour where it stands out on the hub (3:1, large
             // text in WCAG), else in the card's words colour.
             let ink = if theme::contrast(hues[k].fill, look.hub) >= 3.0 { hues[k].fill } else { look.text };
-            let size = if stat { 44.0 } else { 58.0 };
+            let size = if stat { 44.0 } else { 58.0 } * s;
+            let size = fit(size, roll_width(&painter, &text, size, look), HUB_ROOM * s);
             // Clipped to the hub, so digits rolling in never show below the dial.
             let hub_box = Rect::from_min_max(pos2(c.x - HUB * s, c.y - HUB * s), pos2(c.x + HUB * s, c.y - 3.0 * s));
-            self.roll.paint(&painter.with_clip_rect(hub_box.intersect(painter.clip_rect())), mid, size * s, ink, now);
+            self.roll.paint(&painter.with_clip_rect(hub_box.intersect(painter.clip_rect())), mid, size, ink, now, look);
         } else if let (true, Some(n)) = (stat, b.n) {
             // Before a kills or deaths bet: its N where the badge goes.
-            theme::text(&painter, mid, Align2::CENTER_CENTER, format!("{n}+"), display(44.0 * s), look.text);
+            let t = format!("{n}+");
+            let w = painter.layout_no_wrap(t.clone(), look.card_font(44.0 * s), look.text).size().x;
+            theme::text(&painter, mid, Align2::CENTER_CENTER, t, look.card_font(fit(44.0 * s, w, HUB_ROOM * s)), look.text);
         }
 
         // The two emblems at the dial's ends, ringed in their side's colour when lit.
@@ -651,10 +678,12 @@ impl Scoreboard {
             Phase::Refunded => "REFUNDED".into(),
         };
         // Big enough to read when the overlay is shrunk to half size.
-        let font = display(36.0 * s);
-        let g = painter.layout_no_wrap(word.clone(), font.clone(), look.text);
         let breathe = b.phase == Phase::Idle && b.waiting;
         let dot = if breathe { 18.0 * s } else { 0.0 };
+        // Smaller where a long word or a wide font would reach the emblems.
+        let natural = painter.layout_no_wrap(word.clone(), look.card_font(36.0 * s), look.text).size().x;
+        let font = look.card_font(fit(36.0 * s, natural, PILL_ROOM * s - dot));
+        let g = painter.layout_no_wrap(word.clone(), font.clone(), look.text);
         let pill = chip(&painter, at(CX, ROW_Y), vec2(g.size().x + 40.0 * s + dot, 50.0 * s), look.pill, look.pill_rim, s);
         let text_x = pill.center().x + dot / 2.0;
         if breathe {
@@ -683,7 +712,7 @@ impl Scoreboard {
             _ => None,
         };
         if let Some((icon, n, side)) = pot {
-            let font = display(54.0 * s);
+            let font = look.card_font(54.0 * s);
             let icon_w = 50.0 * s;
             let pill_w = |text_w: f32| icon_w + 12.0 * s + text_w + 52.0 * s;
             // Every digit while it fits on the card; past that, "12.5B".
@@ -692,6 +721,15 @@ impl Scoreboard {
             let fits = pill_w(tabular_width(&painter, &grouped(total), &font)) <= (NOMINAL.x - 40.0) * s;
             let say = |v: u64| if fits { grouped(v) } else { compact(v) };
             let room = tabular_width(&painter, &say(total), &font).max(tabular_width(&painter, &say(n), &font));
+            // Even the short form can be too wide in a wide font: then smaller.
+            let max = (NOMINAL.x - 40.0) * s;
+            let (font, room) = if pill_w(room) > max {
+                let f = look.card_font(fit(54.0 * s, room, max - pill_w(0.0)));
+                let r = tabular_width(&painter, &say(total), &f).max(tabular_width(&painter, &say(n), &f));
+                (f, r)
+            } else {
+                (font, room)
+            };
             let w = pill_w(room);
             let fill = side.map_or(look.pill, |k| theme::lerp_color(behind, hues[k].fill, 0.42));
             let (center, pill) = (at(CX, 414.0), vec2(w, 80.0 * s));
@@ -720,13 +758,19 @@ impl Scoreboard {
             // Center the galley's rows centre on its x (epaint LayoutJob).
             let mut job = egui::text::LayoutJob::simple(n.clone(), theme::body(18.0 * s), look.dim, 300.0 * s);
             job.halign = egui::Align::Center;
+            job.wrap.max_rows = 2;
+            job.wrap.overflow_character = Some('…');
             let wrap = painter.layout_job(job);
             painter.galley(at(CX, 374.0), wrap, look.dim);
         }
         if pot.is_some()
             && let Some(n) = &note
         {
-            theme::text(&painter, at(CX, 484.0), Align2::CENTER_CENTER, n, theme::body(18.0 * s), look.dim);
+            let mut job = egui::text::LayoutJob::simple_singleline(n.clone(), theme::body(18.0 * s), look.dim);
+            job.wrap = egui::text::TextWrapping { max_width: (NOMINAL.x - 48.0) * s, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+            let g = painter.layout_job(job);
+            let y = at(CX, 484.0).y;
+            painter.galley(pos2(c.x - g.size().x / 2.0, y - g.size().y / 2.0), g, look.dim);
         }
 
         // How many viewers picked each side: a tag on the foot of its emblem,
@@ -740,9 +784,12 @@ impl Scoreboard {
                 let g = glow(k);
                 let (fill, ink) = (theme::lerp_color(look.pill, hues[k].fill, g), theme::lerp_color(look.trail, hues[k].on, g));
                 // Sized to stay readable on an overlay shrunk to half size.
-                let font = display(30.0 * s);
+                let font = look.card_font(30.0 * s);
                 // Sized to the count it's heading for, digits in fixed slots, so
-                // nothing shifts while it counts.
+                // nothing shifts while it counts; smaller where it would reach
+                // past the card's edge.
+                let room = tabular_width(&painter, &goal, &font).max(tabular_width(&painter, &text, &font));
+                let font = look.card_font(fit(30.0 * s, room, TAG_ROOM * s));
                 let room = tabular_width(&painter, &goal, &font).max(tabular_width(&painter, &text, &font));
                 let r = chip(&painter, at(x, ROW_Y + 48.0), vec2((room + 24.0 * s).max(48.0 * s), 38.0 * s), fill, look.ring, s);
                 let left = r.center().x + room / 2.0 - tabular_width(&painter, &text, &font);
@@ -772,6 +819,98 @@ impl Scoreboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every font, at the extremes the card can be asked to show: each word
+    /// and number stays inside its own space, so nothing runs into anything
+    /// else or off the card. Drawn by egui without a window.
+    #[test]
+    fn every_font_fits_every_extreme() {
+        use crate::theme::Font;
+        use core_bot::store::Colors;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        egui_extras::install_image_loaders(&ctx);
+        let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 800.0))), ..Default::default() };
+        ctx.run_ui(input(), |_| {}).textures_delta.clear();
+
+        let side = |label: &str, users: u64, points: u64| Side { label: label.into(), users, points };
+        let long = "Will I get my first pentakill of the season in this very game?".to_string();
+        let note = Some("Refunded because the game was a remake after someone never loaded in".to_string());
+        let big = [side("Win", 999_999_999, 999_999_999_999), side("Lose", 999_999_999, 999_999_999_999)];
+        let card = |kind, n, phase, sides: Option<[Side; 2]>, stat| Board {
+            title: Some(long.clone()),
+            kind,
+            n,
+            phase,
+            sides,
+            stat,
+            word: "Your own prediction".into(),
+            note: None,
+            waiting: false,
+        };
+        let mut boards = vec![];
+        for sides in [Some(big.clone()), Some([side("Win", 1, 1), side("Lose", 1, 1)]), Some([side("W", 999_999, 1), side("L", 7, 88_888_888)])] {
+            for phase in [Phase::Open { secs_left: 5999 }, Phase::Locked, Phase::Checking, Phase::Final { first_won: true }, Phase::Final { first_won: false }, Phase::Refunded] {
+                boards.push(card(Kind::Win, None, phase.clone(), sides.clone(), None));
+                boards.push(card(Kind::Kills, Some(99), phase.clone(), sides.clone(), Some([999, 99])));
+                boards.push(Board { note: note.clone(), ..card(Kind::Deaths, Some(99), phase, sides.clone(), Some([99, 99])) });
+            }
+        }
+        // Nobody picked the winner, with a long label.
+        boards.push(card(Kind::Win, None, Phase::Final { first_won: true }, Some([side(&long, 0, 0), side("Lose", 999_999, 999_999_999)]), None));
+        for (kind, n) in [(Kind::Win, None), (Kind::Kills, Some(99))] {
+            for waiting in [false, true] {
+                boards.push(Board { note: note.clone(), waiting, ..card(kind, n, Phase::Idle, None, None) });
+            }
+        }
+
+        for font in [Font::Classic, Font::Bubbly, Font::Chunky, Font::Arcade, Font::Wide, Font::Esports] {
+            let look = Look::of(&Colors { font, ..Colors::default() });
+            for b in &boards {
+                let h = height(b);
+                let mut board = Scoreboard::default();
+                let mut out = ctx.run_ui(input(), |ui| board.show(ui, Rect::from_min_size(Pos2::ZERO, vec2(NOMINAL.x, h)), b, &look, &Icons::default()));
+                out.textures_delta.clear();
+                // Each space, in the card's own points: the title, the hub,
+                // the word pill's inside, the tags' insides, the points pill,
+                // and the quiet lines.
+                let r = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+                let pill = (NOMINAL.x - PILL_ROOM) / 2.0;
+                let words = [
+                    r(24.0, 0.0, NOMINAL.x - 24.0, 64.0),
+                    r(CX - HUB, CY - HUB, CX + HUB, CY),
+                    r(pill, ROW_Y - 25.0, NOMINAL.x - pill, ROW_Y + 25.0),
+                    r(20.0, ROW_Y + 29.0, 84.0, ROW_Y + 67.0),
+                    r(NOMINAL.x - 84.0, ROW_Y + 29.0, NOMINAL.x - 20.0, ROW_Y + 67.0),
+                    r(20.0, 374.0, NOMINAL.x - 20.0, 454.0),
+                    r(20.0, 470.0, NOMINAL.x - 20.0, 498.0),
+                    r(20.0, 360.0, NOMINAL.x - 20.0, h - 8.0),
+                ];
+                // Emoji: the emblems (popping) and the points pill's icon.
+                let emblem = 44.0 * 1.16;
+                let icons = [r(52.0 - emblem, ROW_Y - emblem, 52.0 + emblem, ROW_Y + emblem), r(NOMINAL.x - 52.0 - emblem, ROW_Y - emblem, NOMINAL.x - 52.0 + emblem, ROW_Y + emblem), words[5], words[1]];
+                for c in &out.shapes {
+                    let egui::Shape::Text(t) = &c.shape else { continue };
+                    if !t.galley.mesh_bounds.is_positive() {
+                        continue;
+                    }
+                    let ink = t.galley.mesh_bounds.translate(t.pos.to_vec2()).intersect(c.clip_rect).shrink(1.0);
+                    if !ink.is_positive() {
+                        continue;
+                    }
+                    let emoji = t.galley.job.sections.first().is_some_and(|s| s.format.font_id.family == theme::emoji_family());
+                    let spaces: &[Rect] = if emoji { &icons } else { &words };
+                    assert!(
+                        spaces.iter().any(|s| s.contains_rect(ink)),
+                        "{font:?} {:?} {:?}: {:?} at {ink:?} is outside its space",
+                        b.kind,
+                        b.phase,
+                        t.galley.text()
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn glide_lands_on_target_at_rest() {

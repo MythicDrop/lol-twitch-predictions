@@ -30,7 +30,7 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 
 - **Other questions.** Ask "Will I get 10+ kills?" or "Will I die 5+ times?" instead, or pick **Surprise** for a random question each game.
 - **A stream overlay.** A live meter of how chat is voting, see-through around the edges, ready for OBS. The points and votes count up as they come in, and the winning side gets a moment when it pays out.
-- **Your colours and icons.** Pick one of six palettes or your own card and side colours, and swap any icon for an emoji.
+- **Your colours, font and icons.** Pick one of six palettes or your own card and side colours, one of six fonts for the card's numbers and words, and swap any icon for an emoji.
 - **Stays out of the way.** It runs at low priority so League always comes first, idles at about half a percent of one CPU core, and lives in the notification area by the clock.
 - **Free, with the source code public.** No account, no server, no ads.
 
@@ -239,4 +239,4 @@ Not affiliated with or endorsed by Twitch. The League client API is unofficial a
 
 [PolyForm Shield 1.0.0](LICENSE): use it for anything, including on monetized streams, and change it, but don't sell it or offer it (or anything based on it) as a competing product, paid or free. Versions 0.4.0 and earlier were released under MIT.
 
-Emoji from [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0); icons from [Lucide](https://lucide.dev) (ISC); the counters' motion is ported from [ola](https://github.com/franciscop/ola) (MIT). See `native/THIRD-PARTY-NOTICES.md`.
+Emoji from [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0); icons from [Lucide](https://lucide.dev) (ISC); the card fonts Fredoka, Lilita One, Bungee, Unbounded and Chakra Petch from [Google Fonts](https://github.com/google/fonts) (SIL Open Font License 1.1); the counters' motion is ported from [ola](https://github.com/franciscop/ola) (MIT). See `native/THIRD-PARTY-NOTICES.md`.

@@ -86,6 +86,9 @@ jobs:
           mkdir -p dist/"$NAME"
           cp native/target/release/auto-predictions.exe dist/"$NAME"/
           cp native/packaging/auto-predictions-portable.txt dist/"$NAME"/
+          # The card fonts' licence must travel with every copy (SIL OFL 1.1).
+          mkdir -p dist/"$NAME"/licenses
+          cp native/assets/fonts/OFL-*.txt dist/"$NAME"/licenses/
           cd dist
           tar -a -c -f "$NAME.zip" "$NAME"
           sha256sum "$NAME.zip" > checksums.txt

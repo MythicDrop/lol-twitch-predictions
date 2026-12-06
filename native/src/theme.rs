@@ -1,10 +1,12 @@
 //! The look: one card with a meter on a plain stage, in a palette picked in
 //! Settings (Neutral graphite by default, Pastel, four built on one card colour
 //! each, or Custom with the card and side colours picked).
-//! Bahnschrift for words and condensed Bahnschrift for numbers.
+//! Bahnschrift for words and condensed Bahnschrift for numbers; the card's
+//! numbers and words in the font picked in Settings.
 
 use egui::epaint::text::{FontTweak, VariationCoords};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
+pub use core_bot::store::Font;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -78,6 +80,8 @@ pub struct Look {
     /// Words on the card: white, or near black on a bright card.
     pub text: Color32,
     pub sides: [Hue; 2],
+    /// The card's numbers and words.
+    pub font: Font,
 }
 
 pub const NEUTRAL: Look = Look {
@@ -99,6 +103,7 @@ pub const NEUTRAL: Look = Look {
         Hue { fill: rgb(0x5496ff), ink: rgb(0xa9c9ff), on: rgb(0x0b1f42) },
         Hue { fill: rgb(0xec5454), ink: rgb(0xf5a8a8), on: rgb(0x420f0f) },
     ],
+    font: Font::Classic,
 };
 
 pub const PASTEL: Look = Look {
@@ -120,6 +125,7 @@ pub const PASTEL: Look = Look {
         Hue { fill: rgb(0x7ef0c0), ink: rgb(0xa8f7d8), on: rgb(0x173d30) },
         Hue { fill: rgb(0xff8fc8), ink: rgb(0xffc2e2), on: rgb(0x4a1533) },
     ],
+    font: Font::Classic,
 };
 
 impl Look {
@@ -134,7 +140,7 @@ impl Look {
             let l = Look::around([c.r(), c.g(), c.b()], [hue(a), hue(b)]);
             if l.text == TEXT { Look { page: [lerp_color(c, Color32::BLACK, 0.15), lerp_color(c, Color32::BLACK, 0.45)], ..l } } else { l }
         };
-        match c.palette {
+        let look = match c.palette {
             Palette::Neutral => NEUTRAL,
             Palette::Pastel => PASTEL,
             // pink 3; sky 11, pink 11
@@ -146,7 +152,13 @@ impl Look {
             // blue 5; orange 11, pink 11 (yellow on blue mixes to olive in the dim wedges)
             Palette::Navy => sweet(0x004074, 0xffa057, 0xff8dcc),
             Palette::Custom => Look::around(c.card, [Hue::of(c.custom[0]), Hue::of(c.custom[1])]),
-        }
+        };
+        Look { font: c.font, ..look }
+    }
+
+    /// The card's font at `size`.
+    pub fn card_font(&self, size: f32) -> FontId {
+        card_font(self.font, size)
     }
 
     /// A whole look from one card colour. Its words are white or near black,
@@ -285,6 +297,33 @@ pub fn emoji(size: f32) -> FontId {
     FontId::new(size, emoji_family())
 }
 
+/// The card fonts bundled with the app, all under the SIL Open Font License
+/// (licences in assets/fonts): Fredoka (github.com/hafontia/Fredoka-One),
+/// Lilita One, Bungee (github.com/djrrb/Bungee), Unbounded
+/// (github.com/googlefonts/unbounded, ExtraBold, cut to Latin) and Chakra
+/// Petch Bold, from github.com/google/fonts.
+const FREDOKA: &[u8] = include_bytes!("../assets/fonts/Fredoka.ttf");
+const LILITA: &[u8] = include_bytes!("../assets/fonts/LilitaOne.ttf");
+const BUNGEE: &[u8] = include_bytes!("../assets/fonts/Bungee.ttf");
+const UNBOUNDED: &[u8] = include_bytes!("../assets/fonts/Unbounded-ExtraBold.ttf");
+const CHAKRA: &[u8] = include_bytes!("../assets/fonts/ChakraPetch-Bold.ttf");
+
+/// The card's font family: Classic is the window's condensed display face.
+pub fn card_family(font: Font) -> FontFamily {
+    match font {
+        Font::Classic => display_family(),
+        Font::Bubbly => FontFamily::Name("card-bubbly".into()),
+        Font::Chunky => FontFamily::Name("card-chunky".into()),
+        Font::Arcade => FontFamily::Name("card-arcade".into()),
+        Font::Wide => FontFamily::Name("card-wide".into()),
+        Font::Esports => FontFamily::Name("card-esports".into()),
+    }
+}
+
+pub fn card_font(font: Font, size: f32) -> FontId {
+    FontId::new(size, card_family(font))
+}
+
 /// Bahnschrift (Windows 10 1709 and later) at three instances of its weight
 /// (300-700) and width (75-100) axes, then Segoe UI Emoji for colour emoji
 /// (egui draws its COLR glyphs in colour), then egui's own fonts for anything
@@ -319,6 +358,18 @@ pub fn fonts() -> FontDefinitions {
     f.families.insert(bold_family(), with(key("bahn-bold")));
     f.families.insert(display_family(), with(key("bahn-display")));
     f.families.insert(emoji_family(), with(None));
+    // Fredoka is variable (wght 300-700, wdth 75-125): Medium, at its normal width.
+    let medium = FontTweak { coords: VariationCoords::new([("wght", 500.0), ("wdth", 100.0)]), ..Default::default() };
+    for (font, key, data) in [
+        (Font::Bubbly, "fredoka", FontData::from_static(FREDOKA).tweak(medium)),
+        (Font::Chunky, "lilita", FontData::from_static(LILITA)),
+        (Font::Arcade, "bungee", FontData::from_static(BUNGEE)),
+        (Font::Wide, "unbounded", FontData::from_static(UNBOUNDED)),
+        (Font::Esports, "chakra", FontData::from_static(CHAKRA)),
+    ] {
+        f.font_data.insert(key.into(), Arc::new(data));
+        f.families.insert(card_family(font), with(Some(key)));
+    }
     f
 }
 

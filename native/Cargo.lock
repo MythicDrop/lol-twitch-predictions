@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "auto-predictions"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "auto-predictions-core",
  "eframe",
