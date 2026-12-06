@@ -90,7 +90,11 @@ jobs:
           mkdir -p dist/"$NAME"/licenses
           cp native/assets/fonts/OFL-*.txt dist/"$NAME"/licenses/
           cd dist
-          tar -a -c -f "$NAME.zip" "$NAME"
+          # Windows' own tar (bsdtar) writes a real zip for a .zip name; Git
+          # Bash's GNU tar ignores -a and wrote a tar archive named .zip, which
+          # Explorer can't open (every release up to 0.5.3).
+          /c/Windows/System32/tar.exe -a -c -f "$NAME.zip" "$NAME"
+          python -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(*z.namelist(), sep=chr(10))" "$NAME.zip"
           sha256sum "$NAME.zip" > checksums.txt
           cat checksums.txt
 
