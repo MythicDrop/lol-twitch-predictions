@@ -29,7 +29,7 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 **Also:**
 
 - **Other questions.** Ask "Will I get 10+ kills?" or "Will I die 5+ times?" instead, or pick **Surprise** for a random question each game.
-- **A stream overlay.** A live meter of how chat is voting, see-through around the edges, ready for OBS.
+- **A stream overlay.** A live meter of how chat is voting, see-through around the edges, ready for OBS. The points and votes count up as they come in, and the winning side gets a moment when it pays out.
 - **Your colours and icons.** Pick one of six palettes or your own card and side colours, and swap any icon for an emoji.
 - **Stays out of the way.** It runs at low priority so League always comes first, idles at about half a percent of one CPU core, and lives in the notification area by the clock.
 - **Free, with the source code public.** No account, no server, no ads.
@@ -195,7 +195,8 @@ core/src/           the bot, with no window (crate auto-predictions-core)
 native/src/         the window (crate auto-predictions)
   main.rs           starts the bot on its own thread and opens the window
   screens.rs        setup, sign-in code, main screen, Settings, Next game, overlay
-  board.rs          the meter card: the question, the dial and its share, the pot and the vote tags
+  board.rs          the meter card: the question, the dial and its share, the pot and the vote tags,
+                    and how they move (counting up, the payout and refund)
   emoji.rs          Twemoji pictures, Windows emoji defaults, and the icons you pick
   theme.rs          the palettes (built-in, or one card colour and two sides), type (Bahnschrift, read from Windows)
   tray.rs           the notification-area icon and Windows notifications
@@ -220,7 +221,7 @@ The app is `target\release\auto-predictions.exe`.
 
 The Client ID is compiled in, so streamers never have to register a Twitch app. To get one, register an app at <https://dev.twitch.tv/console/apps> with **Client Type: Public** (the redirect URL isn't used; `http://localhost` is fine). Builds without one can still use it: put `"twitchClientId": "..."` in `%APPDATA%\io.github.mythicdrop.autopredictions\settings.json`.
 
-**Releases:** bump `version` in `native/Cargo.toml`, commit, then push a matching tag (`git tag v0.4.1 && git push origin v0.4.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
+**Releases:** bump `version` in `native/Cargo.toml`, commit, then push a matching annotated tag (`git tag -a v0.5.1 -m "Release 0.5.1" && git push origin v0.5.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
 
 On Windows, if linking fails with `LNK1104`, your checkout path is too long. Set `CARGO_TARGET_DIR` to a short folder.
 
@@ -238,4 +239,4 @@ Not affiliated with or endorsed by Twitch. The League client API is unofficial a
 
 [PolyForm Shield 1.0.0](LICENSE): use it for anything, including on monetized streams, and change it, but don't sell it or offer it (or anything based on it) as a competing product, paid or free. Versions 0.4.0 and earlier were released under MIT.
 
-Emoji from [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0); icons from [Lucide](https://lucide.dev) (ISC). See `native/THIRD-PARTY-NOTICES.md`.
+Emoji from [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0); icons from [Lucide](https://lucide.dev) (ISC); the counters' motion is ported from [ola](https://github.com/franciscop/ola) (MIT). See `native/THIRD-PARTY-NOTICES.md`.
