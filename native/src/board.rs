@@ -153,6 +153,20 @@ pub fn grouped(n: u64) -> String {
 // ---------------------------------------------------------- rolling digits ---
 
 const ROLL_SECS: f64 = 0.6;
+
+// When a prediction ends: the losing side (or both, on a refund) fades to
+// grey, the winner's emblem pops with one ring pulsing out, and its colour
+// sweeps across the pot. Once a game, so it can take a beat.
+const FADE_SECS: f64 = 0.3;
+const POP_SECS: f64 = 0.45;
+const PULSE_SECS: f64 = 0.7;
+const SWEEP_DELAY: f64 = 0.15;
+const SWEEP_SECS: f64 = 0.5;
+
+fn ease_out_cubic(t: f64) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    (1.0 - (1.0 - t).powi(3)) as f32
+}
 const RIPPLE_SECS: f64 = 0.04;
 
 /// A shown value that glides to each new target, after franciscop/ola (MIT,
@@ -410,6 +424,32 @@ fn fill_sector(painter: &egui::Painter, pts: &[Pos2], color: Color32) {
 }
 
 /// A pill centred on `c`: fill, and a 2 pt edge.
+/// Every digit gets the widest digit's slot, so a counting number never
+/// shifts sideways; other characters keep their own width.
+fn tabular_width(painter: &egui::Painter, text: &str, font: &egui::FontId) -> f32 {
+    let slot = digit_slot(painter, font);
+    text.chars()
+        .map(|c| if c.is_ascii_digit() { slot } else { painter.layout_no_wrap(c.to_string(), font.clone(), Color32::WHITE).size().x })
+        .sum()
+}
+
+fn digit_slot(painter: &egui::Painter, font: &egui::FontId) -> f32 {
+    ('0'..='9').map(|d| painter.layout_no_wrap(d.to_string(), font.clone(), Color32::WHITE).size().x).fold(0.0, f32::max)
+}
+
+/// Draws `text` in tabular digits from `left`, its line top at `top`.
+fn paint_tabular(painter: &egui::Painter, text: &str, font: &egui::FontId, color: Color32, left: f32, top: f32) {
+    let slot = digit_slot(painter, font);
+    let mut x = left;
+    for c in text.chars() {
+        let g = painter.layout_no_wrap(c.to_string(), font.clone(), color);
+        let w = g.size().x;
+        let adv = if c.is_ascii_digit() { slot } else { w };
+        painter.galley(pos2(x + (adv - w) / 2.0, top), g, color);
+        x += adv;
+    }
+}
+
 fn chip(painter: &egui::Painter, c: Pos2, size: Vec2, fill: Color32, edge: Color32, s: f32) -> Rect {
     let r = Rect::from_center_size(c, size);
     let round = CornerRadius::same((r.height() / 2.0).min(255.0) as u8);
@@ -427,6 +467,10 @@ pub struct Scoreboard {
     /// The points in play, and how many picked each side, as shown.
     pot: Glide,
     votes: [Glide; 2],
+    /// When the prediction ended on screen (paid out or refunded), if it
+    /// ended while shown; and whether it was running on the frame before.
+    ended: Option<f64>,
+    was_live: bool,
     painted: bool,
     texture: Option<([Color32; 2], TextureHandle)>,
 }
@@ -459,6 +503,19 @@ impl Scoreboard {
         // Which sides are lit: both while it runs, the winner at the end.
         let lit = |k: usize| live || won == Some(k);
         let grey = !live && won.is_none();
+        // Seconds since it ended in front of the viewer; never, if it was
+        // already over when first shown.
+        let over = won.is_some() || b.phase == Phase::Refunded;
+        if !over {
+            self.ended = None;
+        } else if animate && self.was_live && self.ended.is_none() {
+            self.ended = Some(now);
+        }
+        self.was_live = live;
+        let since = self.ended.map_or(f64::INFINITY, |t0| now - t0);
+        // How lit a side shows: a side going dark fades over `FADE_SECS`.
+        let fade = ease_out_cubic(since / FADE_SECS);
+        let glow = |k: usize| if lit(k) { 1.0 } else { 1.0 - fade };
 
         // The card: its fill as a texture, made again only when the colours change.
         if self.texture.as_ref().is_none_or(|(k, _)| *k != look.card) {
@@ -501,20 +558,19 @@ impl Scoreboard {
             } else {
                 ((k + 1) as f32 / WEDGES as f32 - first) / (1.0 - first).max(0.01)
             };
-            let color = if !grey && lit(side) {
-                theme::lerp_color(behind, hues[side].fill, 0.55 + 0.45 * t.min(1.0))
-            } else {
-                behind.blend(look.off[k % 2])
-            };
+            let on = theme::lerp_color(behind, hues[side].fill, 0.55 + 0.45 * t.min(1.0));
+            let color = theme::lerp_color(behind.blend(look.off[k % 2]), on, glow(side));
             let pts = sector(c, a0, a1, RO * s, RI * s);
             fill_sector(&painter, &pts, color);
             painter.add(Shape::closed_line(pts, Stroke::new(3.0 * s, look.sep)));
         }
-        if !grey {
+        // On a refund the needle fades out with the colours.
+        let needle = if grey { 1.0 - fade } else { 1.0 };
+        if needle > 0.0 {
             // Across the wedges only, so it never crosses the number in the hub.
             let on = |r: f32| pos2(c.x + r * s * split.cos(), c.y - r * s * split.sin());
             let (root, tip) = (on(RI - 2.0), on(RO - 14.0));
-            for (w, color) in [(16.0, look.sep), (9.0, Color32::WHITE)] {
+            for (w, color) in [(16.0, look.sep.gamma_multiply(needle)), (9.0, Color32::WHITE.gamma_multiply(needle))] {
                 painter.line_segment([root, tip], Stroke::new(w * s, color));
                 painter.circle_filled(root, w * s / 2.0, color);
                 painter.circle_filled(tip, w * s / 2.0, color);
@@ -567,10 +623,22 @@ impl Scoreboard {
         for k in 0..2 {
             let x = if k == 0 { 52.0 } else { NOMINAL.x - 52.0 };
             let p = at(x, ROW_Y);
-            painter.circle_filled(p, 44.0 * s, look.ring);
-            let edge = if lit(k) { hues[k].fill } else { look.ring_off };
-            painter.circle_stroke(p, 42.5 * s, Stroke::new(3.0 * s, edge));
-            emblems[k].paint_at(ui, icons, p, 56.0 * s, !lit(k));
+            // The winner: one ring of its colour pulses out, and it pops.
+            let mut pop = 1.0;
+            if won == Some(k) {
+                if since < PULSE_SECS {
+                    let q = since / PULSE_SECS;
+                    let r = 44.0 + 40.0 * ease_out_cubic(q);
+                    painter.circle_stroke(p, r * s, Stroke::new(4.0 * s, hues[k].fill.gamma_multiply(1.0 - q as f32)));
+                }
+                if since < POP_SECS {
+                    pop += 0.16 * (std::f64::consts::PI * since / POP_SECS).sin() as f32;
+                }
+            }
+            painter.circle_filled(p, 44.0 * pop * s, look.ring);
+            let edge = theme::lerp_color(look.ring_off, hues[k].fill, glow(k));
+            painter.circle_stroke(p, 42.5 * pop * s, Stroke::new(3.0 * s, edge));
+            emblems[k].paint_at(ui, icons, p, 56.0 * pop * s, glow(k) < 0.5);
         }
 
         // The word in the middle.
@@ -617,22 +685,36 @@ impl Scoreboard {
         if let Some((icon, n, side)) = pot {
             let font = display(54.0 * s);
             let icon_w = 50.0 * s;
-            let pill_w = |g: &egui::Galley| icon_w + 12.0 * s + g.size().x + 52.0 * s;
+            let pill_w = |text_w: f32| icon_w + 12.0 * s + text_w + 52.0 * s;
             // Every digit while it fits on the card; past that, "12.5B".
-            let mut g = painter.layout_no_wrap(grouped(n), font.clone(), look.text);
-            if pill_w(&g) > (NOMINAL.x - 40.0) * s {
-                g = painter.layout_no_wrap(compact(n), font.clone(), look.text);
-            }
-            let w = pill_w(&g);
+            // Sized to the count it's heading for, so it holds still while
+            // the number counts up inside it.
+            let fits = pill_w(tabular_width(&painter, &grouped(total), &font)) <= (NOMINAL.x - 40.0) * s;
+            let say = |v: u64| if fits { grouped(v) } else { compact(v) };
+            let room = tabular_width(&painter, &say(total), &font).max(tabular_width(&painter, &say(n), &font));
+            let w = pill_w(room);
             let fill = side.map_or(look.pill, |k| theme::lerp_color(behind, hues[k].fill, 0.42));
-            let r = chip(&painter, at(CX, 414.0), vec2(w, 80.0 * s), fill, theme::wash(0.22), s);
+            let (center, pill) = (at(CX, 414.0), vec2(w, 80.0 * s));
+            // The payout: the winner's colour sweeps in from the left.
+            let sweep = ease_out_cubic((since - SWEEP_DELAY) / SWEEP_SECS);
+            let r = if side.is_some() && sweep < 1.0 {
+                let r = chip(&painter, center, pill, look.pill, theme::wash(0.22), s);
+                let shown = Rect::from_min_max(r.min, pos2(r.left() + r.width() * sweep, r.max.y));
+                chip(&painter.with_clip_rect(shown.intersect(painter.clip_rect())), center, pill, fill, theme::wash(0.22), s);
+                r
+            } else {
+                chip(&painter, center, pill, fill, theme::wash(0.22), s)
+            };
             let x = r.left() + 22.0 * s;
             let at = pos2(x + icon_w / 2.0, r.center().y);
             match icon {
                 Some(slot) => slot.paint_at(ui, icons, at, icon_w, false),
                 None => crate::emoji::paint_text(ui, crate::emoji::REFUND, at, icon_w, false),
             }
-            painter.galley(pos2(x + icon_w + 12.0 * s, theme::cap_top(&painter, &font, r.center().y)), g, look.text);
+            // Right-aligned, so the ones digit stays put as it counts.
+            let text = say(n);
+            let left = x + icon_w + 12.0 * s + room - tabular_width(&painter, &text, &font);
+            paint_tabular(&painter, &text, &font, look.text, left, theme::cap_top(&painter, &font, r.center().y));
         } else if let Some(n) = &note {
             // Each wrapped line centred, not just the block: with halign
             // Center the galley's rows centre on its x (epaint LayoutJob).
@@ -654,12 +736,17 @@ impl Scoreboard {
                 let x = if k == 0 { 52.0 } else { NOMINAL.x - 52.0 };
                 let n = shown_votes[k];
                 let text = compact(n);
-                let (fill, ink) = if lit(k) { (hues[k].fill, hues[k].on) } else { (look.pill, look.trail) };
+                let goal = compact(users(k));
+                let g = glow(k);
+                let (fill, ink) = (theme::lerp_color(look.pill, hues[k].fill, g), theme::lerp_color(look.trail, hues[k].on, g));
                 // Sized to stay readable on an overlay shrunk to half size.
                 let font = display(30.0 * s);
-                let g = painter.layout_no_wrap(text, font.clone(), ink);
-                let r = chip(&painter, at(x, ROW_Y + 48.0), vec2((g.size().x + 24.0 * s).max(48.0 * s), 38.0 * s), fill, look.ring, s);
-                painter.galley(pos2(theme::ink_left(&g, r.center().x), theme::cap_top(&painter, &font, r.center().y)), g, ink);
+                // Sized to the count it's heading for, digits in fixed slots, so
+                // nothing shifts while it counts.
+                let room = tabular_width(&painter, &goal, &font).max(tabular_width(&painter, &text, &font));
+                let r = chip(&painter, at(x, ROW_Y + 48.0), vec2((room + 24.0 * s).max(48.0 * s), 38.0 * s), fill, look.ring, s);
+                let left = r.center().x + room / 2.0 - tabular_width(&painter, &text, &font);
+                paint_tabular(&painter, &text, &font, ink, left, theme::cap_top(&painter, &font, r.center().y));
             }
         }
 
@@ -675,7 +762,8 @@ impl Scoreboard {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &summary));
 
         let counting = self.pot.moving(now) || self.votes.iter().any(|g| g.moving(now));
-        if self.roll.moving(now) || self.needle.moving(now) || counting {
+        let ending = since < SWEEP_DELAY + SWEEP_SECS;
+        if self.roll.moving(now) || self.needle.moving(now) || counting || ending {
             ui.ctx().request_repaint();
         }
     }
