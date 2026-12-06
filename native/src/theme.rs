@@ -5,6 +5,7 @@
 
 use egui::epaint::text::{FontTweak, VariationCoords};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
+use std::cell::Cell;
 use std::sync::Arc;
 
 /// egui's own fills, under everything we paint: Neutral's stage.
@@ -192,6 +193,55 @@ pub fn ink_on(bg: Color32) -> Color32 {
     if contrast(TEXT, bg) >= contrast(ON_LIGHT, bg) { TEXT } else { ON_LIGHT }
 }
 
+/// The window's words: white with its two quieter greys on a dark window,
+/// near black on a light one (Pastel's). Each grey moves toward the words'
+/// colour only as far as it takes to read on every colour of `bg`, by WCAG 2
+/// contrast (w3.org/TR/WCAG21): 4.5:1 for dim, 3:1 for faint. Where they
+/// already read, they stay exactly as they are.
+#[derive(Clone, Copy)]
+pub struct Words {
+    pub text: Color32,
+    pub dim: Color32,
+    pub faint: Color32,
+}
+
+impl Words {
+    pub fn on(bg: &[Color32]) -> Self {
+        let worst = |c: Color32| bg.iter().map(|&b| contrast(c, b)).fold(f32::MAX, f32::min);
+        let text = if worst(TEXT) >= worst(ON_LIGHT) { TEXT } else { ON_LIGHT };
+        let (dim, faint) = if text == TEXT { (DIM, FAINT) } else { (lerp_color(bg[0], text, 0.55), lerp_color(bg[0], text, 0.4)) };
+        let reach = |from: Color32, min: f32| (0..=20).map(|i| lerp_color(from, text, i as f32 / 20.0)).find(|&c| worst(c) >= min).unwrap_or(text);
+        Words { text, dim: reach(dim, 4.5), faint: reach(faint, 3.0) }
+    }
+}
+
+thread_local! {
+    static WORDS: Cell<Words> = const { Cell::new(Words { text: TEXT, dim: DIM, faint: FAINT }) };
+}
+
+/// The words' colours for what's being painted now.
+pub fn words() -> Words {
+    WORDS.with(Cell::get)
+}
+
+/// Puts back the words that were in use before `words_on`.
+pub struct WordsOn(Words);
+
+impl Drop for WordsOn {
+    fn drop(&mut self) {
+        WORDS.with(|w| w.set(self.0));
+    }
+}
+
+/// Words that read on `bg` until the returned guard drops: the window's
+/// colours, or a panel's inside the window.
+#[must_use]
+pub fn words_on(bg: &[Color32]) -> WordsOn {
+    let before = words();
+    WORDS.with(|w| w.set(Words::on(bg)));
+    WordsOn(before)
+}
+
 /// TEXT at `alpha`: glass fills and hovers.
 pub fn wash(alpha: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(TEXT.r(), TEXT.g(), TEXT.b(), (alpha * 255.0).round() as u8)
@@ -358,4 +408,29 @@ pub fn text(painter: &egui::Painter, pos: Pos2, align: egui::Align2, text: impl 
     let rect = Rect::from_min_size(Pos2::new(x, y), g.size());
     painter.galley(rect.min, g, color);
     rect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_bot::store::{Colors, Palette};
+
+    #[test]
+    fn window_words_read_on_every_palette() {
+        for palette in [Palette::Neutral, Palette::Pastel, Palette::Bubblegum, Palette::Monochrome, Palette::Redline, Palette::Navy] {
+            let look = Look::of(&Colors { palette, ..Colors::default() });
+            let w = Words::on(&look.page);
+            for b in look.page {
+                assert!(contrast(w.text, b) >= 4.5, "{palette:?} text");
+                assert!(contrast(w.dim, b) >= 4.5, "{palette:?} dim");
+                assert!(contrast(w.faint, b) >= 3.0, "{palette:?} faint");
+            }
+        }
+    }
+
+    #[test]
+    fn neutral_keeps_its_words() {
+        let w = Words::on(&NEUTRAL.page);
+        assert!(w.text == TEXT && w.dim == DIM && w.faint == FAINT);
+    }
 }

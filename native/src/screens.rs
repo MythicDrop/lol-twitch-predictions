@@ -4,7 +4,7 @@
 
 use crate::board::{self, Board, Phase, Scoreboard, Side};
 use crate::emoji::{Emoji, Slot};
-use crate::theme::{self, body, bold, wash, Look, DIM, FAINT, GUTTER, L, M, ON_LIGHT, TEXT, XL};
+use crate::theme::{self, body, bold, wash, Look, DIM, GUTTER, L, M, ON_LIGHT, TEXT, XL};
 use crate::update::Shown;
 use crate::when;
 use crate::{Bridge, Icon};
@@ -246,9 +246,9 @@ impl App {
         let Some(shown) = self.bridge.updates.shown() else { return };
         ui.add_space(24.0);
         match shown {
-            Shown::Ready(v) if live_bet => para(ui, &format!("Version {v} is ready. Restart after this prediction to update."), DIM),
+            Shown::Ready(v) if live_bet => para(ui, &format!("Version {v} is ready. Restart after this prediction to update."), ink_dim()),
             Shown::Ready(v) => {
-                para(ui, &format!("Version {v} is ready."), DIM);
+                para(ui, &format!("Version {v} is ready."), ink_dim());
                 ui.add_space(8.0);
                 if pill(ui, "Restart to update", None, Kind::Primary, true, false).clicked() {
                     match self.bridge.updates.restart() {
@@ -259,7 +259,7 @@ impl App {
                 }
             }
             Shown::Elsewhere { version, url } => {
-                para(ui, &format!("Version {version} is out. This copy can't update itself."), DIM);
+                para(ui, &format!("Version {version} is out. This copy can't update itself."), ink_dim());
                 ui.add_space(8.0);
                 if pill(ui, "Download", Some((Mark::Icon(Icon::ExternalLink), true)), Kind::Quiet, true, false).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -458,6 +458,8 @@ impl eframe::App for App {
 
 impl App {
     fn window(&mut self, ui: &mut Ui, snap: &Snapshot, look: &Look) {
+        // Words that read on this palette's window, for everything on it.
+        let _words = theme::words_on(&look.page);
         let full = ui.max_rect();
         ui.painter().add(theme::vertical(full, look.page[0], look.page[1]));
         let header = Rect::from_min_size(full.min, vec2(full.width(), HEADER));
@@ -504,7 +506,7 @@ impl App {
 
         fastframe_titlebar::controls(
             ui,
-            &fastframe_titlebar::Style { icon: DIM, button: look.page[0], header_height: HEADER },
+            &fastframe_titlebar::Style { icon: ink_dim(), button: look.page[0], header_height: HEADER },
             &fastframe_titlebar::Labels::default(),
         );
         fastframe_titlebar::resize(ui);
@@ -523,7 +525,7 @@ impl App {
             x += 40.0;
         } else {
             // The app's name, where the back arrow sits on other pages.
-            let name = theme::text(ui.painter(), pos2(x + 2.0, y), Align2::LEFT_CENTER, "Mythic Guess", bold(M), TEXT);
+            let name = theme::text(ui.painter(), pos2(x + 2.0, y), Align2::LEFT_CENTER, "Mythic Guess", bold(M), ink_text());
             x = name.right() + 12.0;
         }
 
@@ -559,7 +561,7 @@ impl App {
 
         if !crumb.is_empty() {
             let p = ui.painter().with_clip_rect(Rect::from_min_max(pos2(x, r.top()), pos2(rx - 8.0, r.bottom())));
-            theme::text(&p, pos2(x, y), Align2::LEFT_CENTER, crumb, bold(M), TEXT);
+            theme::text(&p, pos2(x, y), Align2::LEFT_CENTER, crumb, bold(M), ink_text());
         }
     }
 }
@@ -570,18 +572,14 @@ impl App {
     fn setup_screen(&mut self, ui: &mut Ui, snap: &Snapshot, look: &Look) {
         heading(ui, "Let chat predict every game.");
         ui.add_space(8.0);
-        para(ui, "It opens, locks and pays out by itself.", DIM);
+        para(ui, "It opens, locks and pays out by itself.", ink_dim());
         ui.add_space(24.0);
 
-        // A sample bet that moves like a live one, a step every 2 s, only
-        // while the window has focus.
+        // A sample bet that moves like a live one, only while the window
+        // has focus.
         let t = ui.input(|i| i.time);
         if ui.input(|i| i.viewport().focused.unwrap_or(true)) {
-            if t - self.demo.last >= 2.0 {
-                self.demo.step();
-                self.demo.last = t;
-            }
-            ui.ctx().request_repaint_after(Duration::from_secs_f64((2.0 - (t - self.demo.last)).max(0.05)));
+            ui.ctx().request_repaint_after(self.demo.advance(t));
         }
         let b = self.demo.board();
         let rect = card_rect(ui, 0.78, &b);
@@ -607,14 +605,14 @@ impl App {
         }
         if !tw.connected {
             ui.add_space(12.0);
-            para(ui, "Connect Twitch to start.", FAINT);
+            para(ui, "Connect Twitch to start.", ink_faint());
         }
     }
 
     fn code_screen(&mut self, ui: &mut Ui, login: &LoginView) {
         heading(ui, "Approve on Twitch");
         ui.add_space(8.0);
-        para(ui, "Open Twitch, sign in, and enter this code. You only do this once.", DIM);
+        para(ui, "Open Twitch, sign in, and enter this code. You only do this once.", ink_dim());
         ui.add_space(32.0);
 
         let chars: Vec<char> = login.user_code.chars().collect();
@@ -624,7 +622,7 @@ impl App {
             login.user_code.clone()
         };
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-        let r = theme::text(ui.painter(), row.left_center(), Align2::LEFT_CENTER, shown, bold(XL), TEXT);
+        let r = theme::text(ui.painter(), row.left_center(), Align2::LEFT_CENTER, shown, bold(XL), ink_text());
         let copy = Rect::from_center_size(pos2(r.right() + 32.0, row.center().y), Vec2::splat(40.0));
         if icon_button(ui, copy, "copy", Icon::Copy, "Copy the code").clicked() {
             ui.ctx().copy_text(login.user_code.clone());
@@ -632,8 +630,8 @@ impl App {
         }
         ui.add_space(16.0);
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        paint_icon(ui, Icon::Hourglass, pos2(row.left() + 10.0, row.center().y), 20.0, DIM);
-        theme::text(ui.painter(), pos2(row.left() + 32.0, row.center().y), Align2::LEFT_CENTER, "Waiting for you to approve on Twitch", body(M), DIM);
+        paint_icon(ui, Icon::Hourglass, pos2(row.left() + 10.0, row.center().y), 20.0, ink_dim());
+        theme::text(ui.painter(), pos2(row.left() + 32.0, row.center().y), Align2::LEFT_CENTER, "Waiting for you to approve on Twitch", body(M), ink_dim());
 
         ui.add_space(32.0);
         let url = login.verification_uri.clone();
@@ -842,7 +840,7 @@ impl App {
             }
             let session = &games[start..end];
             ui.add_space(24.0);
-            session_header(ui, session, today, &snap.settings.icons, look);
+            session_header(ui, session, today, &snap.settings.icons);
             ui.add_space(8.0);
             for g in session {
                 history_row(ui, g, &snap.settings.icons);
@@ -886,6 +884,7 @@ impl App {
     /// close button. Shown on the first run of each new version.
     fn whats_new_banner(&mut self, ui: &mut Ui, look: &Look) {
         let Some(version) = self.whats_new.clone() else { return };
+        let _words = theme::words_on(&[look.panel]);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
         let p = ui.painter().clone();
         let round = CornerRadius::same(20);
@@ -922,8 +921,8 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
                 paint_icon(ui, Icon::Twitch, pos2(r.left() + 13.0, r.center().y), 16.0, theme::TWITCH);
                 let p = ui.painter().with_clip_rect(r);
-                let lead = theme::text(&p, pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, "Signed in as ", body(14.0), look.dim);
-                theme::text(&p, pos2(lead.right(), r.center().y), Align2::LEFT_CENTER, &tw.login, bold(14.0), TEXT);
+                let lead = theme::text(&p, pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, "Signed in as ", body(14.0), ink_dim());
+                theme::text(&p, pos2(lead.right(), r.center().y), Align2::LEFT_CENTER, &tw.login, bold(14.0), ink_text());
                 ui.add_space(10.0);
             }
             return;
@@ -1057,7 +1056,7 @@ impl App {
             p.with_clip_rect(done.intersect(p.clip_rect())).rect_filled(rect, round, wash(0.16));
         }
         p.rect_stroke(rect, round, egui::Stroke::new(1.5, look.pill_rim), egui::StrokeKind::Inside);
-        let ink = if resp.hovered() || progress > 0.0 { TEXT } else { look.dim };
+        let ink = if resp.hovered() || progress > 0.0 { ink_text() } else { ink_dim() };
         crate::emoji::paint_text(ui, crate::emoji::REFUND, pos2(rect.left() + 18.0 + 9.0, rect.center().y), 18.0, false);
         theme::text(p, pos2(rect.left() + 18.0 + 26.0, rect.center().y), Align2::LEFT_CENTER, text, bold(15.0), ink);
     }
@@ -1089,15 +1088,15 @@ fn history_row(ui: &mut Ui, g: &HistoryEntry, icons: &Icons) {
     let p = ui.painter().clone();
     let mut right = row.right() - 20.0;
     if let Some(pts) = g.points.filter(|&n| n > 0) {
-        let r = theme::text(&p, pos2(right, row.center().y), Align2::RIGHT_CENTER, board::compact(pts), theme::display(22.0), TEXT);
+        let r = theme::text(&p, pos2(right, row.center().y), Align2::RIGHT_CENTER, board::compact(pts), theme::display(22.0), ink_text());
         Slot::Points.paint_at(ui, icons, pos2(r.left() - 16.0, row.center().y), 22.0, false);
         right = r.left() - 36.0;
     }
     let left = row.left() + 64.0;
     let clip = Rect::from_min_max(pos2(left, row.top()), pos2(right, row.bottom()));
     let p = p.with_clip_rect(clip.intersect(p.clip_rect()));
-    theme::text(&p, pos2(left, row.center().y - 11.0), Align2::LEFT_CENTER, what, bold(M), TEXT);
-    theme::text(&p, pos2(left, row.center().y + 11.0), Align2::LEFT_CENTER, detail, body(14.0), DIM);
+    theme::text(&p, pos2(left, row.center().y - 11.0), Align2::LEFT_CENTER, what, bold(M), ink_text());
+    theme::text(&p, pos2(left, row.center().y + 11.0), Align2::LEFT_CENTER, detail, body(14.0), ink_dim());
 }
 
 /// Games further apart than this belong to different streams.
@@ -1105,7 +1104,7 @@ const SESSION_GAP_MS: u64 = 3 * 60 * 60 * 1000;
 
 /// "TODAY · 6 GAMES · 4 WON · 2 LOST", from the newest game's day, with the
 /// points chat put in at the right end.
-fn session_header(ui: &mut Ui, games: &[&HistoryEntry], today: when::Local, icons: &Icons, look: &Look) {
+fn session_header(ui: &mut Ui, games: &[&HistoryEntry], today: when::Local, icons: &Icons) {
     let Some(first) = games.first() else { return };
     // Kills and deaths predictions end Yes or No, not won or lost.
     let count = |r: &str, stat: bool| games.iter().filter(|g| g.result == r && g.question.is_some() == stat).count();
@@ -1123,13 +1122,13 @@ fn session_header(ui: &mut Ui, games: &[&HistoryEntry], today: when::Local, icon
     let mut right = r.right() - 6.0;
     if points > 0 {
         let p = ui.painter();
-        let n = theme::text(p, pos2(right, r.center().y), Align2::RIGHT_CENTER, board::compact(points), bold(12.0), look.dim);
+        let n = theme::text(p, pos2(right, r.center().y), Align2::RIGHT_CENTER, board::compact(points), bold(12.0), ink_dim());
         Slot::Points.paint_at(ui, icons, pos2(n.left() - 10.0, r.center().y), 14.0, false);
         right = n.left() - 24.0;
     }
     let clip = Rect::from_min_max(r.min, pos2(right, r.bottom())).intersect(ui.clip_rect());
     let text = parts.join(" · ").to_uppercase();
-    theme::text(&ui.painter().with_clip_rect(clip), pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, text, bold(12.0), look.dim);
+    theme::text(&ui.painter().with_clip_rect(clip), pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, text, bold(12.0), ink_dim());
 }
 
 // ---------------------------------------------------------------- pages ---
@@ -1196,11 +1195,11 @@ impl App {
             (Section::Data, "Remove everything from this PC".to_string()),
             (Section::About, format!("Version {}", env!("CARGO_PKG_VERSION"))),
         ];
-        eyebrow(ui, "STREAM", look);
+        eyebrow(ui, "STREAM");
         ui.add_space(8.0);
         let mut go = link_group(ui, "stream", &stream, look);
         ui.add_space(24.0);
-        eyebrow(ui, "APP", look);
+        eyebrow(ui, "APP");
         ui.add_space(8.0);
         go = go.or(link_group(ui, "app", &app, look));
         if go.is_some() {
@@ -1224,7 +1223,7 @@ impl App {
             self.commit_title();
         }
         ui.add_space(8.0);
-        para(ui, "What chat sees on Win or lose predictions.", FAINT);
+        para(ui, "What chat sees on Win or lose predictions.", ink_faint());
 
         ui.add_space(24.0);
         label_strong(ui, "Answers");
@@ -1249,7 +1248,7 @@ impl App {
             self.commit_labels();
         }
         ui.add_space(8.0);
-        para(ui, "Kills and deaths predictions always use Yes and No.", FAINT);
+        para(ui, "Kills and deaths predictions always use Yes and No.", ink_faint());
 
         ui.add_space(24.0);
         label_strong(ui, "Time to predict");
@@ -1263,7 +1262,7 @@ impl App {
     }
 
     fn games_section(&mut self, ui: &mut Ui) {
-        para(ui, "A prediction opens when one of these starts.", DIM);
+        para(ui, "A prediction opens when one of these starts.", ink_dim());
         ui.add_space(16.0);
         let mut changed = false;
         {
@@ -1286,7 +1285,7 @@ impl App {
     fn pc_section(&mut self, ui: &mut Ui) {
         let state = *self.autostart.lock().expect("autostart slot");
         match state {
-            Some(fastframe_autostart::State::Unsupported) => para(ui, "Start with Windows isn't available for this copy.", FAINT),
+            Some(fastframe_autostart::State::Unsupported) => para(ui, "Start with Windows isn't available for this copy.", ink_faint()),
             Some(st) => {
                 let mut on = st.start().is_some();
                 if toggle_row(ui, "Start with Windows", &mut on) {
@@ -1297,9 +1296,9 @@ impl App {
                     });
                     self.set_autostart(on);
                 }
-                para(ui, "Opens minimized when you sign in, so it's never forgotten.", FAINT);
+                para(ui, "Opens minimized when you sign in, so it's never forgotten.", ink_faint());
             }
-            None => para(ui, "Checking Start with Windows", FAINT),
+            None => para(ui, "Checking Start with Windows", ink_faint()),
         }
         ui.add_space(8.0);
         let mut auto = self.draft.auto_update;
@@ -1307,21 +1306,21 @@ impl App {
             self.draft.auto_update = auto;
             self.save();
         }
-        para(ui, "Downloads new versions in the background. They install only when you restart.", FAINT);
+        para(ui, "Downloads new versions in the background. They install only when you restart.", ink_faint());
         ui.add_space(8.0);
         let mut notify = self.draft.notify;
         if toggle_row(ui, "Notify me", &mut notify) {
             self.draft.notify = notify;
             self.save();
         }
-        para(ui, "A Windows notification when a prediction opens and when it ends. Leave it off if you capture your whole desktop on stream.", FAINT);
+        para(ui, "A Windows notification when a prediction opens and when it ends. Leave it off if you capture your whole desktop on stream.", ink_faint());
         ui.add_space(8.0);
-        para(ui, "Closing the window keeps the app running in the notification area (bottom right, by the clock), so predictions keep going. Right-click its crystal ball to quit.", FAINT);
+        para(ui, "Closing the window keeps the app running in the notification area (bottom right, by the clock), so predictions keep going. Right-click its crystal ball to quit.", ink_faint());
     }
 
     fn twitch_section(&mut self, ui: &mut Ui, snap: &Snapshot) {
         if snap.twitch.connected {
-            para(ui, &format!("Signed in as {}", snap.twitch.login), DIM);
+            para(ui, &format!("Signed in as {}", snap.twitch.login), ink_dim());
             ui.add_space(16.0);
             let text = if self.disconnect_armed { "Click again to disconnect" } else { "Disconnect Twitch" };
             let resp = pill(ui, text, None, Kind::Quiet, true, true);
@@ -1334,7 +1333,7 @@ impl App {
                 self.disconnect_armed = !self.disconnect_armed;
             }
         } else {
-            para(ui, "Not connected", DIM);
+            para(ui, "Not connected", ink_dim());
         }
     }
 
@@ -1346,7 +1345,7 @@ impl App {
         } else {
             "Signs out of Twitch, turns off Start with Windows and deletes your settings and history from this PC. Then the app closes."
         };
-        para(ui, note, FAINT);
+        para(ui, note, ink_faint());
         ui.add_space(16.0);
         let text = if self.remove_armed { "Click again to remove everything" } else { "Remove all my data" };
         if pill(ui, text, None, Kind::Quiet, !live, true).clicked() {
@@ -1358,9 +1357,9 @@ impl App {
     }
 
     fn about_section(&mut self, ui: &mut Ui) {
-        para(ui, &format!("Version {}", env!("CARGO_PKG_VERSION")), DIM);
+        para(ui, &format!("Version {}", env!("CARGO_PKG_VERSION")), ink_dim());
         ui.add_space(16.0);
-        para(ui, "Found a bug? Copy the details, then send them with what happened.", FAINT);
+        para(ui, "Found a bug? Copy the details, then send them with what happened.", ink_faint());
         ui.add_space(16.0);
         ui.horizontal(|ui| {
             if pill(ui, "Report a bug", Some((Mark::Icon(Icon::ChevronRight), true)), Kind::Quiet, true, false).clicked() {
@@ -1375,7 +1374,7 @@ impl App {
         ui.add_space(24.0);
         // Required by Riot's developer policy, visible in the product:
         // https://developer.riotgames.com/policies/general ("Core Policies").
-        para(ui, RIOT_DISCLAIMER, FAINT);
+        para(ui, RIOT_DISCLAIMER, ink_faint());
     }
 
     /// A small sample card in the colours and icons being picked, so a
@@ -1417,7 +1416,7 @@ impl App {
                     let round = CornerRadius::same(18);
                     let fill = each.card[0];
                     p.rect_filled(cell, round, if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
-                    p.rect_stroke(cell, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { TEXT } else { look.pill_rim }), egui::StrokeKind::Inside);
+                    p.rect_stroke(cell, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { ink_text() } else { look.pill_rim }), egui::StrokeKind::Inside);
                     half_dial(p, pos2(cell.center().x, cell.top() + 46.0), 24.0, [each.sides[0].fill, each.sides[1].fill]);
                     theme::text(p, pos2(cell.center().x, cell.top() + 70.0), Align2::CENTER_CENTER, name, bold(15.0), each.text);
                     if resp.hovered() && !on {
@@ -1435,7 +1434,7 @@ impl App {
         // Custom, on its own: a small card in its colours beside the three
         // pickers, so a change shows right where it's made.
         ui.add_space(12.0);
-        eyebrow(ui, "CUSTOM", look);
+        eyebrow(ui, "CUSTOM");
         let custom = Look::of(&core_bot::store::Colors { palette: Palette::Custom, ..self.draft.colors });
         let on = self.draft.colors.palette == Palette::Custom;
         let b = self.demo.board();
@@ -1447,7 +1446,7 @@ impl App {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, "Custom"));
         let round = CornerRadius::same(20);
         ui.painter().rect_filled(block, round, look.panel);
-        ui.painter().rect_stroke(block, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { TEXT } else { look.pill_rim }), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(block, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { ink_text() } else { look.pill_rim }), egui::StrokeKind::Inside);
         if resp.hovered() && !on {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -1503,7 +1502,7 @@ impl App {
                 ui.ctx().request_repaint_after(Duration::from_secs_f64(0.3 - (t - at)));
             }
         }
-        para(ui, "Saved as you pick. The app and the stream overlay both use these.", FAINT);
+        para(ui, "Saved as you pick. The app and the stream overlay both use these.", ink_faint());
     }
 
     /// Icons: each changeable one in a box. Click a box and press Win + . for
@@ -1563,11 +1562,11 @@ impl App {
                 self.save();
             }
         }
-        para(ui, "Click a box, then press Win + . to pick any emoji. Clear a box to get its default back. Saved as you pick.", FAINT);
+        para(ui, "Click a box, then press Win + . to pick any emoji. Clear a box to get its default back. Saved as you pick.", ink_faint());
     }
 
     fn bet_page(&mut self, ui: &mut Ui, snap: &Snapshot) {
-        para(ui, "What chat predicts when your next game starts.", DIM);
+        para(ui, "What chat predicts when your next game starts.", ink_dim());
         ui.add_space(24.0);
         let sel = match (self.draft.surprise, self.draft.bet) {
             (true, _) => 3,
@@ -1591,13 +1590,13 @@ impl App {
             ui.add_space(32.0);
             rule_here(ui);
             ui.add_space(24.0);
-            para(ui, "Each game, your chat sees one of", FAINT);
+            para(ui, "Each game, your chat sees one of", ink_faint());
             ui.add_space(8.0);
             for roll in 0..3 {
                 let bet = self.draft.bet.surprise(roll);
                 let [a, b] = self.draft.choices_for(bet);
                 label_strong(ui, &bet.title(&self.draft.title));
-                para(ui, &format!("{a} or {b}"), DIM);
+                para(ui, &format!("{a} or {b}"), ink_dim());
                 ui.add_space(10.0);
             }
             self.skip_row(ui, snap);
@@ -1625,17 +1624,17 @@ impl App {
         ui.add_space(32.0);
         rule_here(ui);
         ui.add_space(24.0);
-        para(ui, "Your chat sees", FAINT);
+        para(ui, "Your chat sees", ink_faint());
         ui.add_space(8.0);
         label_strong(ui, &self.draft.bet.title(&self.draft.title));
         ui.add_space(4.0);
         let [a, b] = self.draft.choices();
-        para(ui, &format!("{a} or {b}"), DIM);
+        para(ui, &format!("{a} or {b}"), ink_dim());
         ui.add_space(24.0);
         para(
             ui,
             "Starts with your next game. Kills and deaths come from the end-of-game screen; if they can't be read, everyone gets their points back.",
-            FAINT,
+            ink_faint(),
         );
         self.skip_row(ui, snap);
     }
@@ -1650,7 +1649,7 @@ impl App {
         } else {
             ("Skip just the next game", "No prediction for one game, then back to normal. Pause stops them until you resume.")
         };
-        para(ui, note, FAINT);
+        para(ui, note, ink_faint());
         ui.add_space(12.0);
         if pill(ui, text, None, Kind::Quiet, true, true).clicked() {
             self.bridge.send(Action::SkipNextGame(!snap.skip_next));
@@ -1691,11 +1690,7 @@ impl App {
         }
         let b = if self.overlay_sample {
             let t = ctx.input(|i| i.time);
-            if t - self.demo.last >= 2.0 {
-                self.demo.step();
-                self.demo.last = t;
-            }
-            ctx.request_repaint_after(Duration::from_secs_f64((2.0 - (t - self.demo.last)).max(0.05)));
+            ctx.request_repaint_after(self.demo.advance(t));
             Some(self.demo.board())
         } else {
             real
@@ -1737,7 +1732,8 @@ impl App {
 
 // ------------------------------------------------------------- the demo ---
 
-/// The setup screen's sample bet: a random walk, a step every 2 s.
+/// The setup screen's sample bet: a random walk, a step every 2 s, with a
+/// timer that counts down one second per second like a live one.
 struct Demo {
     share: f32,
     first: Side,
@@ -1745,6 +1741,7 @@ struct Demo {
     secs_left: u64,
     seed: u64,
     last: f64,
+    ticks: u64,
 }
 
 impl Demo {
@@ -1754,9 +1751,10 @@ impl Demo {
             share: 56.0,
             first: Side { label: "Win".into(), users: 12, points: 11_800 },
             second: Side { label: "Lose".into(), users: 9, points: 8_200 },
-            secs_left: 120,
+            secs_left: 96,
             seed,
             last: f64::NEG_INFINITY,
+            ticks: 0,
         };
         for _ in 0..12 {
             d.step();
@@ -1781,7 +1779,20 @@ impl Demo {
         self.second.points = total - self.first.points;
         self.first.users += u64::from(self.random() < 0.5);
         self.second.users += u64::from(self.random() < 0.4);
-        self.secs_left = if self.secs_left <= 2 { 120 } else { self.secs_left - 2 };
+    }
+
+    /// Moves the sample on by whole seconds of time `t`: the timer drops one
+    /// a second and the bet steps every other second. Returns when to wake.
+    fn advance(&mut self, t: f64) -> Duration {
+        if t - self.last >= 1.0 {
+            self.secs_left = if self.secs_left <= 1 { 120 } else { self.secs_left - 1 };
+            self.ticks += 1;
+            if self.ticks.is_multiple_of(2) {
+                self.step();
+            }
+            self.last = t;
+        }
+        Duration::from_secs_f64((1.0 - (t - self.last)).max(0.05))
     }
 
     fn board(&self) -> Board {
@@ -1809,11 +1820,22 @@ enum Kind {
     Quiet,
 }
 
+/// The words' colours for whatever they sit on now (see `theme::words_on`).
+fn ink_text() -> Color32 {
+    theme::words().text
+}
+fn ink_dim() -> Color32 {
+    theme::words().dim
+}
+fn ink_faint() -> Color32 {
+    theme::words().faint
+}
+
 fn heading(ui: &mut Ui, s: &str) {
-    ui.add(egui::Label::new(RichText::new(s).font(bold(L)).color(TEXT)).wrap());
+    ui.add(egui::Label::new(RichText::new(s).font(bold(L)).color(ink_text())).wrap());
 }
 fn label_strong(ui: &mut Ui, s: &str) {
-    ui.add(egui::Label::new(RichText::new(s).font(bold(M)).color(TEXT)).wrap());
+    ui.add(egui::Label::new(RichText::new(s).font(bold(M)).color(ink_text())).wrap());
 }
 fn para(ui: &mut Ui, s: &str, color: Color32) {
     ui.add(egui::Label::new(RichText::new(s).font(body(M)).color(color)).wrap());
@@ -1884,7 +1906,7 @@ fn header_pill(ui: &mut Ui, rect: Rect, id: &str, text: Option<&str>, emoji: Opt
             p.circle_filled(pos2(x + 4.0, rect.center().y), 4.0, c);
             x += 15.0;
         }
-        theme::text(p, pos2(x, rect.center().y), Align2::LEFT_CENTER, t, bold(15.0), TEXT);
+        theme::text(p, pos2(x, rect.center().y), Align2::LEFT_CENTER, t, bold(15.0), ink_text());
     }
     resp.on_hover_text(tip)
 }
@@ -1930,6 +1952,7 @@ const KO_FI: &str = "https://ko-fi.com/mythicgodx";
 /// The maker's note under the Settings list: a wave, a thank-you, and the
 /// Ko-fi and X links.
 fn support_card(ui: &mut Ui, look: &Look) {
+    let _words = theme::words_on(&[look.panel]);
     egui::Frame::NONE
         .fill(look.panel)
         .stroke(egui::Stroke::new(2.0, look.pill_rim))
@@ -1955,10 +1978,10 @@ fn support_card(ui: &mut Ui, look: &Look) {
 }
 
 /// A small capitals label over a group.
-fn eyebrow(ui: &mut Ui, s: &str, look: &Look) {
+fn eyebrow(ui: &mut Ui, s: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    theme::text(&p, pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, s, bold(12.0), look.dim);
+    theme::text(&p, pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, s, bold(12.0), ink_dim());
 }
 
 fn icon_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str) -> Response {
@@ -1968,7 +1991,7 @@ fn icon_button(ui: &mut Ui, rect: Rect, id: &str, icon: Icon, tip: &str) -> Resp
         ui.painter().rect_filled(rect, CornerRadius::same(10), wash(0.08));
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    paint_icon(ui, icon, rect.center(), 20.0, if resp.hovered() { TEXT } else { DIM });
+    paint_icon(ui, icon, rect.center(), 20.0, if resp.hovered() { ink_text() } else { ink_dim() });
     resp.on_hover_text(tip)
 }
 
@@ -2007,9 +2030,9 @@ fn paint_pill(ui: &Ui, rect: Rect, resp: &Response, text: &str, icon: PillIcon, 
     let hover = enabled && resp.hovered();
     let down = enabled && resp.is_pointer_button_down_on();
     let (fill, ink) = match (kind, enabled) {
-        (_, false) => (wash(0.06), FAINT),
+        (_, false) => (wash(0.06), ink_faint()),
         (Kind::Primary, true) => (if down { DIM } else if hover { theme::lerp_color(TEXT, DIM, 0.35) } else { TEXT }, ON_LIGHT),
-        (Kind::Quiet, true) => (wash(if down { 0.16 } else if hover { 0.12 } else { 0.08 }), TEXT),
+        (Kind::Quiet, true) => (wash(if down { 0.16 } else if hover { 0.12 } else { 0.08 }), ink_text()),
     };
     let radius = CornerRadius::same((rect.height() / 2.0) as u8);
     p.rect_filled(rect, radius, fill);
@@ -2044,18 +2067,18 @@ fn paint_pill(ui: &Ui, rect: Rect, resp: &Response, text: &str, icon: PillIcon, 
 fn step_row(ui: &mut Ui, icon: Mark, title: &str, sub: &str) -> Rect {
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 80.0), Sense::hover());
     let y = row.center().y;
-    icon.paint(ui, pos2(row.left() + 10.0, y - 12.0), TEXT);
+    icon.paint(ui, pos2(row.left() + 10.0, y - 12.0), ink_text());
     let p = ui.painter();
-    theme::text(p, pos2(row.left() + 36.0, y - 12.0), Align2::LEFT_CENTER, title, bold(M), TEXT);
-    theme::text(p, pos2(row.left() + 36.0, y + 12.0), Align2::LEFT_CENTER, sub, body(M), DIM);
+    theme::text(p, pos2(row.left() + 36.0, y - 12.0), Align2::LEFT_CENTER, title, bold(M), ink_text());
+    theme::text(p, pos2(row.left() + 36.0, y + 12.0), Align2::LEFT_CENTER, sub, body(M), ink_dim());
     row
 }
 
 fn done_mark(ui: &Ui, row: Rect, text: &str, on: bool) {
-    let color = if on { TEXT } else { FAINT };
+    let color = if on { ink_text() } else { ink_faint() };
     let r = theme::text(ui.painter(), pos2(row.right(), row.center().y - 12.0), Align2::RIGHT_CENTER, text, body(M), color);
     if on {
-        paint_icon(ui, Icon::Check, pos2(r.left() - 14.0, r.center().y), 16.0, TEXT);
+        paint_icon(ui, Icon::Check, pos2(r.left() - 14.0, r.center().y), 16.0, ink_text());
     }
 }
 
@@ -2078,7 +2101,7 @@ fn segments(ui: &mut Ui, id: &str, labels: &[&str], selected: Option<usize>) -> 
         if resp.hovered() && !on {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        theme::text(ui.painter(), cell.center(), Align2::CENTER_CENTER, *label, if on { bold(M) } else { body(M) }, if on { ON_LIGHT } else { DIM });
+        theme::text(ui.painter(), cell.center(), Align2::CENTER_CENTER, *label, if on { bold(M) } else { body(M) }, if on { ON_LIGHT } else { ink_dim() });
         if resp.clicked() {
             clicked = Some(i);
         }
@@ -2095,11 +2118,11 @@ fn toggle_row(ui: &mut Ui, label: &str, value: &mut bool) -> bool {
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *value, label));
     let t = ui.ctx().animate_bool_with_time(resp.id, *value, 0.15);
     let p = ui.painter();
-    theme::text(p, row.left_center(), Align2::LEFT_CENTER, label, body(M), TEXT);
+    theme::text(p, row.left_center(), Align2::LEFT_CENTER, label, body(M), ink_text());
     let track = Rect::from_min_size(pos2(row.right() - 44.0, row.center().y - 13.0), vec2(44.0, 26.0));
     p.rect_filled(track, CornerRadius::same(13), theme::lerp_color(wash(0.16), TEXT, t));
     let knob_x = egui::lerp(track.left() + 13.0..=track.right() - 13.0, t);
-    p.circle_filled(pos2(knob_x, track.center().y), 9.0, theme::lerp_color(DIM, ON_LIGHT, t));
+    p.circle_filled(pos2(knob_x, track.center().y), 9.0, theme::lerp_color(ink_dim(), ON_LIGHT, t));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -2118,7 +2141,7 @@ fn stepper(ui: &mut Ui, n: u8, unit: &str) -> Option<u8> {
         let resp = ui.interact(b, ui.scope_id().with(("step", i)), if enabled { Sense::click() } else { Sense::hover() });
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
         ui.painter().rect_filled(b, CornerRadius::same(24), wash(if enabled && resp.hovered() { 0.12 } else { 0.06 }));
-        paint_icon(ui, icon, b.center(), 20.0, if enabled { TEXT } else { FAINT });
+        paint_icon(ui, icon, b.center(), 20.0, if enabled { ink_text() } else { ink_faint() });
         if enabled && resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -2127,9 +2150,9 @@ fn stepper(ui: &mut Ui, n: u8, unit: &str) -> Option<u8> {
         }
         let _ = resp.on_hover_text(tip);
     }
-    theme::text(ui.painter(), row.center(), Align2::CENTER_CENTER, format!("{n}"), bold(XL), TEXT);
+    theme::text(ui.painter(), row.center(), Align2::CENTER_CENTER, format!("{n}"), bold(XL), ink_text());
     ui.add_space(4.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    theme::text(ui.painter(), r.center(), Align2::CENTER_CENTER, unit, body(M), FAINT);
+    theme::text(ui.painter(), r.center(), Align2::CENTER_CENTER, unit, body(M), ink_faint());
     next
 }
