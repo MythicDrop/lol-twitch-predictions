@@ -10,9 +10,11 @@
 //! lit. Words are few: one pill in the middle (time left, LOCKED, FINAL), the
 //! points in play and how many voted for each side.
 //!
-//! The badge's number rolls to new values (600 ms easeOutQuint, rippling
-//! right to left 40 ms apart), and the needle and the wedges' split glide to
-//! a new share on the same curve. Nothing animates while nothing changes.
+//! The badge's number rolls to new values (600 ms, rippling right to left
+//! 40 ms apart), the needle and the wedges' split glide to a new share, and
+//! the pot and vote tags count up, all on one curve (`Glide`, after ola) that
+//! keeps its speed when a new value lands mid-move. Nothing animates while
+//! nothing changes.
 
 use crate::emoji::Slot;
 use core_bot::store::Icons;
@@ -153,22 +155,90 @@ pub fn grouped(n: u64) -> String {
 const ROLL_SECS: f64 = 0.6;
 const RIPPLE_SECS: f64 = 0.04;
 
-/// easeOutQuint, the CSS `--ease-glide` (cubic-bezier(0.22, 1, 0.36, 1)).
-fn ease_out_quint(t: f32) -> f32 {
-    1.0 - (1.0 - t).powi(5)
+/// A shown value that glides to each new target, after franciscop/ola (MIT,
+/// `position` and `speed` in ola.js): a cubic from where it shows now, at the
+/// speed it moves now, that lands on the target at rest after `ROLL_SECS`.
+/// A new target mid-glide bends the motion instead of restarting it.
+///
+/// Two changes from ola: from rest (or slower than this) it sets off at
+/// 3 × distance / time, which makes the cubic easeOutCubic, so it answers at
+/// once rather than easing in; and it never shows a value past its target.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Glide {
+    from: f64,
+    to: f64,
+    /// Speed at `t0`, in units per second.
+    v: f64,
+    t0: f64,
 }
 
-fn current(from: f32, to: f32, t0: f64, now: f64) -> f32 {
-    let t = ((now - t0) / ROLL_SECS).clamp(0.0, 1.0) as f32;
-    from + (to - from) * ease_out_quint(t)
+impl Glide {
+    fn at_rest(value: f64) -> Self {
+        Self { from: value, to: value, v: 0.0, t0: 0.0 }
+    }
+
+    /// The cubic's t² and t³ terms: ends on `to` at speed 0 after `ROLL_SECS`.
+    fn terms(&self) -> (f64, f64) {
+        let (d, v, s) = (self.to - self.from, self.v, ROLL_SECS);
+        ((3.0 * d - 2.0 * v * s) / (s * s), (v * s - 2.0 * d) / (s * s * s))
+    }
+
+    fn at(&self, now: f64) -> f64 {
+        let t = (now - self.t0).max(0.0);
+        if t >= ROLL_SECS {
+            return self.to;
+        }
+        let (b, c) = self.terms();
+        let x = self.from + self.v * t + b * t * t + c * t * t * t;
+        // Past the target (a fast glide turned onto a near one): hold it.
+        if (self.to - x) * (self.to - self.from) < 0.0 { self.to } else { x }
+    }
+
+    fn speed(&self, now: f64) -> f64 {
+        let t = now - self.t0;
+        if t < 0.0 || t >= ROLL_SECS {
+            return 0.0;
+        }
+        let (b, c) = self.terms();
+        self.v + 2.0 * b * t + 3.0 * c * t * t
+    }
+
+    /// Heads for `to` from wherever it shows at `now`, setting off at `start`.
+    fn set(&mut self, to: f64, now: f64, start: f64) {
+        if to == self.to {
+            return;
+        }
+        let (from, carried) = (self.at(now), self.speed(now));
+        let kick = 3.0 * (to - from) / ROLL_SECS;
+        // Already heading there faster: keep that speed. Heading away: keep
+        // it too and turn (ola). Slower or still: set off like easeOutCubic.
+        let v = if carried * kick < 0.0 || carried.abs() > kick.abs() { carried } else { kick };
+        *self = Self { from, to, v, t0: if carried == 0.0 { start } else { now } };
+    }
+
+    fn moving(&self, now: f64) -> bool {
+        self.from != self.to && now < self.t0 + ROLL_SECS
+    }
+}
+
+/// Shows a count that counts up to `n`. A lower count (a new prediction)
+/// is shown at once: counting down would read as votes taken back.
+fn count(g: &mut Glide, n: u64, now: f64, animate: bool) -> u64 {
+    let n = n as f64;
+    if animate && n > g.to {
+        g.set(n, now, now);
+    } else if n != g.to {
+        *g = Glide::at_rest(n);
+    }
+    g.at(now).round() as u64
 }
 
 /// One display number whose digits roll to their new values.
 #[derive(Default)]
 struct Roll {
     text: String,
-    /// Per digit place (left to right): where it rolls from, to, and when.
-    digits: Vec<(f32, f32, f64)>,
+    /// Per digit place, left to right.
+    digits: Vec<Glide>,
 }
 
 impl Roll {
@@ -176,24 +246,30 @@ impl Roll {
         if self.text == text {
             return;
         }
-        let new: Vec<f32> = text.chars().filter_map(|c| c.to_digit(10)).map(|d| d as f32).collect();
-        // Where each place shows now, matched from the right, so 9 -> 10 still rolls.
-        let old: Vec<f32> = self.digits.iter().map(|&(a, b, t0)| current(a, b, t0, now)).collect();
+        let new: Vec<f64> = text.chars().filter_map(|c| c.to_digit(10)).map(f64::from).collect();
         let n = new.len();
+        // Each place carries on from where (and how fast) it shows now,
+        // matched from the right, so 9 -> 10 still rolls. Places at rest
+        // ripple off right to left.
+        let old = std::mem::take(&mut self.digits);
         self.digits = new
             .iter()
             .enumerate()
             .map(|(i, &to)| {
                 let from_right = n - 1 - i;
-                let from = if animate { old.len().checked_sub(from_right + 1).map_or(0.0, |j| old[j]) } else { to };
-                (from, to, now + from_right as f64 * RIPPLE_SECS)
+                if !animate {
+                    return Glide::at_rest(to);
+                }
+                let mut g = old.len().checked_sub(from_right + 1).map_or(Glide::at_rest(0.0), |j| old[j]);
+                g.set(to, now, now + from_right as f64 * RIPPLE_SECS);
+                g
             })
             .collect();
         self.text = text.to_string();
     }
 
     fn moving(&self, now: f64) -> bool {
-        self.digits.iter().any(|&(a, b, t0)| a != b && now < t0 + ROLL_SECS)
+        self.digits.iter().any(|g| g.moving(now))
     }
 
     /// Draws the number centred on `center` by its visual weight: digits at
@@ -241,9 +317,9 @@ impl Roll {
         let mut x = left;
         let mut k = 0;
         for (c, adv, b) in &glyphs {
-            if let Some(&(a, bb, t0)) = c.is_ascii_digit().then(|| self.digits.get(k)).flatten() {
+            if let Some(g) = c.is_ascii_digit().then(|| self.digits.get(k)).flatten() {
                 k += 1;
-                let v = current(a, bb, t0, now);
+                let v = g.at(now) as f32;
                 let clip = Rect::from_min_max(pos2(x, top + ink.min.y - 1.0), pos2(x + digit_w, top + ink.max.y + 1.0));
                 let p = painter.with_clip_rect(clip.intersect(painter.clip_rect()));
                 let lo = v.floor();
@@ -346,8 +422,11 @@ fn chip(painter: &egui::Painter, c: Pos2, size: Vec2, fill: Color32, edge: Color
 pub struct Scoreboard {
     /// The badge's number.
     roll: Roll,
-    /// The first side's share the needle shows: from, to, and when it set off.
-    needle: (f32, f32, f64),
+    /// The first side's share the needle shows.
+    needle: Glide,
+    /// The points in play, and how many picked each side, as shown.
+    pot: Glide,
+    votes: [Glide; 2],
     painted: bool,
     texture: Option<([Color32; 2], TextureHandle)>,
 }
@@ -369,6 +448,9 @@ impl Scoreboard {
         let emblems = if stat { [Slot::Yes, Slot::No] } else { [Slot::Win, Slot::Lose] };
         let total = b.sides.as_ref().map_or(0, |s| s[0].points + s[1].points);
         let share = |k: usize| b.sides.as_ref().filter(|_| total > 0).map(|s| s[k].points as f32 / total as f32);
+        let shown_total = count(&mut self.pot, total, now, animate);
+        let users = |k: usize| b.sides.as_ref().map_or(0, |s| s[k].users);
+        let shown_votes = [0, 1].map(|k| count(&mut self.votes[k], users(k), now, animate));
         let live = matches!(b.phase, Phase::Open { .. } | Phase::Locked | Phase::Checking);
         let won = match b.phase {
             Phase::Final { first_won } => Some(usize::from(!first_won)),
@@ -399,14 +481,12 @@ impl Scoreboard {
         let c = at(CX, CY);
         let pi = std::f32::consts::PI;
         let target = if grey { 0.5 } else { share(0).unwrap_or(0.5) };
-        let (from, to, t0) = self.needle;
-        if to != target || !animate {
-            // From wherever it shows now, so a new share mid-glide turns smoothly.
-            let shown = if animate { current(from, to, t0, now) } else { target };
-            self.needle = (shown, target, now);
+        if animate {
+            self.needle.set(f64::from(target), now, now);
+        } else {
+            self.needle = Glide::at_rest(f64::from(target));
         }
-        let (from, to, t0) = self.needle;
-        let first = current(from, to, t0, now);
+        let first = self.needle.at(now) as f32;
         let split = pi * (1.0 - first);
         let behind = theme::lerp_color(look.card[0], look.card[1], 0.35);
         fill_sector(&painter, &sector(c, pi, 0.0, (RO + 12.0) * s, (RO + 2.0) * s), behind.blend(look.rim));
@@ -527,11 +607,11 @@ impl Scoreboard {
                     note = Some(format!("Nobody picked {}", sd[w].label));
                     None
                 } else {
-                    Some((Some(Slot::Points), total, Some(w)))
+                    Some((Some(Slot::Points), shown_total, Some(w)))
                 }
             }
-            (Phase::Refunded, Some(_)) if total > 0 => Some((None, total, None)),
-            (_, Some(_)) if live => Some((Some(Slot::Points), total, None)),
+            (Phase::Refunded, Some(_)) if total > 0 => Some((None, shown_total, None)),
+            (_, Some(_)) if live => Some((Some(Slot::Points), shown_total, None)),
             _ => None,
         };
         if let Some((icon, n, side)) = pot {
@@ -569,10 +649,10 @@ impl Scoreboard {
 
         // How many viewers picked each side: a tag on the foot of its emblem,
         // in the side's colour while it's lit.
-        if let (Some(sd), false) = (&b.sides, b.phase == Phase::Idle) {
+        if let (Some(_), false) = (&b.sides, b.phase == Phase::Idle) {
             for k in 0..2 {
                 let x = if k == 0 { 52.0 } else { NOMINAL.x - 52.0 };
-                let n = sd[k].users;
+                let n = shown_votes[k];
                 let text = compact(n);
                 let (fill, ink) = if lit(k) { (hues[k].fill, hues[k].on) } else { (look.pill, look.trail) };
                 // Sized to stay readable on an overlay shrunk to half size.
@@ -594,7 +674,8 @@ impl Scoreboard {
         };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &summary));
 
-        if self.roll.moving(now) || (self.needle.0 != self.needle.1 && now < self.needle.2 + ROLL_SECS) {
+        let counting = self.pot.moving(now) || self.votes.iter().any(|g| g.moving(now));
+        if self.roll.moving(now) || self.needle.moving(now) || counting {
             ui.ctx().request_repaint();
         }
     }
@@ -603,6 +684,57 @@ impl Scoreboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glide_lands_on_target_at_rest() {
+        let mut g = Glide::at_rest(0.0);
+        g.set(100.0, 1.0, 1.0);
+        assert_eq!(g.at(1.0), 0.0);
+        // easeOutCubic from rest: 1 - (1 - 0.5)^3 = 87.5% at half time.
+        assert!((g.at(1.0 + ROLL_SECS / 2.0) - 87.5).abs() < 1e-9);
+        assert_eq!(g.at(1.0 + ROLL_SECS), 100.0);
+        assert!(g.speed(1.0 + ROLL_SECS - 1e-6).abs() < 1e-3);
+        assert!(!g.moving(1.0 + ROLL_SECS));
+    }
+
+    #[test]
+    fn glide_keeps_its_speed_when_retargeted() {
+        let mut g = Glide::at_rest(0.0);
+        g.set(100.0, 0.0, 0.0);
+        let mid = ROLL_SECS / 3.0;
+        let (x, v) = (g.at(mid), g.speed(mid));
+        // Turned back mid-glide: no jump in place or speed (ola).
+        g.set(-50.0, mid, mid);
+        assert!((g.at(mid) - x).abs() < 1e-9);
+        assert!((g.speed(mid) - v).abs() < 1e-9);
+        assert!((g.at(mid + ROLL_SECS) + 50.0).abs() < 1e-9);
+        // Pushed further the same way: never slower than it was.
+        let mut g = Glide::at_rest(0.0);
+        g.set(100.0, 0.0, 0.0);
+        let v = g.speed(mid);
+        g.set(101.0, mid, mid);
+        assert!(g.speed(mid) >= v);
+    }
+
+    #[test]
+    fn glide_never_shows_past_its_target() {
+        let mut g = Glide::at_rest(0.0);
+        g.set(100.0, 0.0, 0.0);
+        g.set(60.0, 0.1, 0.1);
+        for i in 0..=60 {
+            assert!(g.at(0.1 + i as f64 * 0.01) <= 60.0 + 1e-9);
+        }
+    }
+
+    #[test]
+    fn counts_count_up_and_drop_at_once() {
+        let mut g = Glide::at_rest(0.0);
+        assert_eq!(count(&mut g, 1_000, 0.0, true), 0);
+        assert_eq!(count(&mut g, 1_000, ROLL_SECS, true), 1_000);
+        assert_eq!(count(&mut g, 10, ROLL_SECS + 0.1, true), 10);
+        // Big pots keep every digit (f64, not f32).
+        assert_eq!(count(&mut g, 50_009_999_999, 0.0, false), 50_009_999_999);
+    }
 
     #[test]
     fn compact_matches_intl() {
