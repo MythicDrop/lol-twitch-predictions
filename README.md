@@ -3,7 +3,7 @@
 **Automatic Twitch predictions for League of Legends.** Your chat bets Channel Points on every game you play, and you never touch the Predictions menu again.
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="The Mythic Guess overlay during a live prediction, in the Navy palette: Will I win? above a half dial at 70% Win, 26 and 18 votes, 1:09 left, 36,220 points in play" width="360">
+  <img src="docs/screenshot.png" alt="The Mythic Guess overlay during a live prediction, in the Neutral palette: Will I win? above a half dial at 80% Win, 23 and 19 votes, 1:35 left, 34,068 points in play" width="360">
 </p>
 
 <p align="center">
