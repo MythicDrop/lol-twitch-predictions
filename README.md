@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MythicDrop/lol-twitch-predictions/releases/latest"><b>⬇ Download for Windows</b></a>
+  <a href="https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.0/auto-predictions-v0.6.0-x86_64-pc-windows-msvc.zip"><b>⬇ Download for Windows</b></a> (free, 4.7 MB)
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
@@ -29,8 +29,9 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 **Also:**
 
 - **Other questions.** Ask "Will I get 10+ kills?" or "Will I die 5+ times?" instead, or pick **Surprise** for a random question each game.
-- **A stream overlay.** A live meter of how chat is voting, see-through around the edges, ready for OBS. The points and votes count up as they come in, and the winning side gets a moment when it pays out.
+- **A stream overlay, in 11 styles.** Scorebug, Keycaps, Chat bubbles, Tale of the tape and more: a live look at how chat is voting, see-through around the edges, ready for OBS. The points and votes count up as they come in, and the winning side gets a moment when it pays out.
 - **Your colours, font and icons.** Pick one of six palettes or your own card and side colours, one of six fonts for the card's numbers and words, and swap any icon for an emoji.
+- **No awkward empty predictions.** Turn on **Refund if chat is quiet** and a prediction that closes with too few people, or with nobody on one side, quietly gives everyone their points back. Nothing shows on stream.
 - **Stays out of the way.** It runs at low priority so League always comes first, idles at about half a percent of one CPU core, and lives in the notification area by the clock.
 - **Free, with the source code public.** No account, no server, no ads.
 
@@ -44,7 +45,7 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 
 ## Quick start
 
-**1. Download.** Get the `.zip` from the [latest release](https://github.com/MythicDrop/lol-twitch-predictions/releases/latest) and unzip it into a folder you'll keep, such as `Documents\Mythic Guess`. There's no installer.
+**1. Download.** [Click here to download the app](https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.0/auto-predictions-v0.6.0-x86_64-pc-windows-msvc.zip). Right-click the `.zip` → **Extract All**, and put the folder somewhere you'll keep, such as `Documents\Mythic Guess`. There's no installer.
 
 **2. Run `auto-predictions.exe`.** Windows will probably stop it the first time. That's expected (see [why](#why-does-windows-say-windows-protected-your-pc)):
 
@@ -76,7 +77,7 @@ Don't minimize the overlay window while OBS captures it. When no prediction is c
 - **Settings** (⚙️, top right):
   - **Colors**: Neutral, Pastel, Bubblegum, Monochrome, Redline, Navy, or Custom, where you pick the card's colour and each side's.
   - **Icons**: click a box, press **Win + .** and pick any emoji.
-  - **Question and answers**: the question viewers see, the answer names (up to 25 characters), and how long voting stays open.
+  - **Question and answers**: the question viewers see, the answer names (up to 25 characters), how long voting stays open, and **Refund if chat is quiet** (off by default): when voting closes with fewer people than you pick (2, 3, 5 or 10), or nobody on one side, everyone gets their points back and the overlay shows no result.
   - **Games**: which queues get predictions. ARAM and custom games are off by default. Bot games, TFT and Arena never get one.
   - **Startup and updates**: **Start with Windows** (starts in the notification area), **Get updates automatically**, and **Notify me** (a Windows notification when a prediction opens and ends; off by default, since a full-desktop capture would show it).
   - **Your data**: **Remove all my data**.
@@ -88,6 +89,7 @@ Don't minimize the overlay window while OBS captures it. When no prediction is c
 | Ready check accepted or declined | nothing (only champ select opens a prediction) |
 | Champ select, ranked or normal | a prediction opens |
 | Someone dodges | canceled, points refunded |
+| Voting closes with too few people or nobody on one side, and **Refund if chat is quiet** is on | canceled, points refunded, no result on the overlay |
 | The game ends | paid out to **Win** or **Lose** (or **Yes** / **No** for kills or deaths) |
 | Remake | canceled, points refunded (checked *before* win/lose) |
 | League crashes and you reconnect | stays open and pays out normally |
@@ -221,7 +223,7 @@ The app is `target\release\auto-predictions.exe`.
 
 The Client ID is compiled in, so streamers never have to register a Twitch app. To get one, register an app at <https://dev.twitch.tv/console/apps> with **Client Type: Public** (the redirect URL isn't used; `http://localhost` is fine). Builds without one can still use it: put `"twitchClientId": "..."` in `%APPDATA%\io.github.mythicdrop.autopredictions\settings.json`.
 
-**Releases:** bump `version` in `native/Cargo.toml`, commit, then push a matching annotated tag (`git tag -a v0.5.1 -m "Release 0.5.1" && git push origin v0.5.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
+**Releases:** bump `version` in `native/Cargo.toml` and the two download links at the top of this README, commit, then push a matching annotated tag (`git tag -a v0.5.1 -m "Release 0.5.1" && git push origin v0.5.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
 
 On Windows, if linking fails with `LNK1104`, your checkout path is too long. Set `CARGO_TARGET_DIR` to a short folder.
 
