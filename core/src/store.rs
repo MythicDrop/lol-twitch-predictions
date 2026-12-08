@@ -138,6 +138,8 @@ pub enum Palette {
     Navy,
     /// The card's colour and each side's colour picked by the streamer.
     Custom,
+    /// The style's own colours. Dial and Bar's own are Neutral's.
+    Signature,
 }
 
 /// The overlay card's font, for its numbers and words.
@@ -159,21 +161,211 @@ pub enum Font {
     Esports,
 }
 
+/// The stream overlay's shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Shape {
+    /// The half dial, on a tall card.
+    #[default]
+    Dial,
+    /// One bar across a wide strip, for the top or bottom of the stream.
+    Bar,
+    /// A rope between the two sides on a cream strip; the knot slides to
+    /// the side ahead. Its own colours and font.
+    Tug,
+    /// Two candy keycaps; the side ahead sits taller. Its own colours and font.
+    Keys,
+    /// Two speech bubbles that grow with their share. Its own colours and font.
+    Chat,
+    /// A TV scorebug: two team slabs meeting at a round clock.
+    Scorebug,
+    /// A fight card's tale of the tape: two corners and their numbers.
+    Tape,
+    /// A racing timing tower: the sides as P1 and P2, and the gap.
+    Tower,
+    /// A racetrack tote board in LED dots: what each side pays.
+    Tote,
+    /// A sportsbook odds board: each side's line and which way it moved.
+    Odds,
+    /// A win-probability chart of the split over time.
+    Momentum,
+}
+
+impl Shape {
+    pub const ALL: [Shape; 11] = [
+        Shape::Dial,
+        Shape::Bar,
+        Shape::Tug,
+        Shape::Keys,
+        Shape::Chat,
+        Shape::Scorebug,
+        Shape::Tape,
+        Shape::Tower,
+        Shape::Tote,
+        Shape::Odds,
+        Shape::Momentum,
+    ];
+
+    /// Dial and Bar are plain cards in the picked palette, and take a
+    /// finish; the others bring their own colours and font.
+    pub fn themed(self) -> bool {
+        matches!(self, Shape::Dial | Shape::Bar)
+    }
+}
+
+/// How the stream overlay's card is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Finish {
+    /// The card's colour, all the way through.
+    #[default]
+    Solid,
+    /// See-through, so the game shows behind it.
+    Glass,
+    /// A sticker: a thick white edge, stitching and sparkles.
+    Cute,
+}
+
+/// How one overlay style looks. Each style keeps its own, so trying
+/// another style and coming back finds it as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct Colors {
+pub struct StyleLook {
+    /// Signature is the style's own colours.
     pub palette: Palette,
     /// Custom's two side colours, first side first, as RGB.
     pub custom: [[u8; 3]; 2],
-    /// Custom's card colour, as RGB. The window around it follows.
+    /// Custom's card colour, as RGB.
     pub card: [u8; 3],
-    /// The card's font. Settings saved before it existed get Classic.
-    pub font: Font,
+    /// None is the style's own font.
+    pub font: Option<Font>,
+    /// Only Dial and Bar use it.
+    pub finish: Finish,
 }
 
-impl Default for Colors {
+impl Default for StyleLook {
     fn default() -> Self {
-        Self { palette: Palette::Neutral, custom: [[84, 150, 255], [236, 84, 84]], card: [0x25, 0x26, 0x2c], font: Font::Classic }
+        Self { palette: Palette::Signature, custom: [[84, 150, 255], [236, 84, 84]], card: [0x25, 0x26, 0x2c], font: None, finish: Finish::Solid }
+    }
+}
+
+/// Every style's look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Styles {
+    pub dial: StyleLook,
+    pub bar: StyleLook,
+    pub tug: StyleLook,
+    pub keys: StyleLook,
+    pub chat: StyleLook,
+    pub scorebug: StyleLook,
+    pub tape: StyleLook,
+    pub tower: StyleLook,
+    pub tote: StyleLook,
+    pub odds: StyleLook,
+    pub momentum: StyleLook,
+}
+
+impl Styles {
+    pub fn get(&self, shape: Shape) -> &StyleLook {
+        match shape {
+            Shape::Dial => &self.dial,
+            Shape::Bar => &self.bar,
+            Shape::Tug => &self.tug,
+            Shape::Keys => &self.keys,
+            Shape::Chat => &self.chat,
+            Shape::Scorebug => &self.scorebug,
+            Shape::Tape => &self.tape,
+            Shape::Tower => &self.tower,
+            Shape::Tote => &self.tote,
+            Shape::Odds => &self.odds,
+            Shape::Momentum => &self.momentum,
+        }
+    }
+
+    pub fn get_mut(&mut self, shape: Shape) -> &mut StyleLook {
+        match shape {
+            Shape::Dial => &mut self.dial,
+            Shape::Bar => &mut self.bar,
+            Shape::Tug => &mut self.tug,
+            Shape::Keys => &mut self.keys,
+            Shape::Chat => &mut self.chat,
+            Shape::Scorebug => &mut self.scorebug,
+            Shape::Tape => &mut self.tape,
+            Shape::Tower => &mut self.tower,
+            Shape::Tote => &mut self.tote,
+            Shape::Odds => &mut self.odds,
+            Shape::Momentum => &mut self.momentum,
+        }
+    }
+}
+
+/// The stream overlay's style, and how each style looks. The app window
+/// follows the picked style's look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", from = "SavedColors")]
+pub struct Colors {
+    pub shape: Shape,
+    pub styles: Styles,
+}
+
+impl Colors {
+    /// `shape`, picked, in `look`; every other style as it starts.
+    pub fn with(shape: Shape, look: StyleLook) -> Self {
+        let mut c = Colors { shape, ..Colors::default() };
+        *c.look_mut() = look;
+        c
+    }
+
+    /// The picked style's look.
+    pub fn look(&self) -> &StyleLook {
+        self.styles.get(self.shape)
+    }
+
+    pub fn look_mut(&mut self) -> &mut StyleLook {
+        self.styles.get_mut(self.shape)
+    }
+}
+
+/// `Colors` as any version saved it. Before each style kept its own look
+/// there was one palette, font and finish for Dial and Bar, and one palette
+/// and font (`stylePalette`, `styleFont`) for every other style.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct SavedColors {
+    shape: Shape,
+    styles: Option<Styles>,
+    palette: Option<Palette>,
+    custom: Option<[[u8; 3]; 2]>,
+    card: Option<[u8; 3]>,
+    font: Option<Font>,
+    finish: Option<Finish>,
+    style_palette: Option<Palette>,
+    style_font: Option<Font>,
+}
+
+impl From<SavedColors> for Colors {
+    fn from(c: SavedColors) -> Self {
+        if let Some(styles) = c.styles {
+            return Colors { shape: c.shape, styles };
+        }
+        let base = StyleLook { custom: c.custom.unwrap_or(StyleLook::default().custom), card: c.card.unwrap_or(StyleLook::default().card), ..StyleLook::default() };
+        // Neutral and Classic were Dial and Bar's own look all along.
+        let themed = StyleLook {
+            palette: match c.palette.unwrap_or(Palette::Neutral) {
+                Palette::Neutral => Palette::Signature,
+                p => p,
+            },
+            font: c.font.filter(|f| *f != Font::Classic),
+            finish: c.finish.unwrap_or_default(),
+            ..base
+        };
+        let other = StyleLook { palette: c.style_palette.unwrap_or(Palette::Signature), font: c.style_font, ..base };
+        let mut styles = Styles::default();
+        for shape in Shape::ALL {
+            *styles.get_mut(shape) = if shape.themed() { themed } else { other };
+        }
+        Colors { shape: c.shape, styles }
     }
 }
 
@@ -232,6 +424,17 @@ pub struct AppSettings {
     pub labels: [String; 2],
     /// Check GitHub once a day for a new version and get it ready to install.
     pub auto_update: bool,
+    /// The stream overlay shows only around a prediction: while it's open,
+    /// a few seconds after it locks, and `overlay_hold_secs` once the result
+    /// is in. Off by default: the overlay always shows.
+    pub overlay_hide: bool,
+    pub overlay_hold_secs: u32,
+    /// Refund a prediction once betting closes if chat was too quiet: fewer
+    /// than `quiet_min` people predicted, or nobody picked one of the sides.
+    /// Off by default. The overlay shows no result for it, just goes back to
+    /// waiting for the next game.
+    pub quiet_cancel: bool,
+    pub quiet_min: u32,
     /// Advanced: use your own Twitch app instead of the built-in one.
     /// Only settable by editing settings.json.
     pub twitch_client_id: String,
@@ -253,6 +456,10 @@ impl Default for AppSettings {
             last_version: String::new(),
             labels: ["Win".into(), "Lose".into()],
             auto_update: true,
+            overlay_hide: false,
+            overlay_hold_secs: 30,
+            quiet_cancel: false,
+            quiet_min: 2,
             twitch_client_id: String::new(),
         }
     }
@@ -264,6 +471,8 @@ impl AppSettings {
         let t: String = self.title.trim().chars().take(TITLE_MAX).collect();
         self.title = if t.is_empty() { Self::default().title } else { t };
         self.window_secs = self.window_secs.clamp(WINDOW_MIN, WINDOW_MAX);
+        self.overlay_hold_secs = self.overlay_hold_secs.clamp(5, 300);
+        self.quiet_min = self.quiet_min.clamp(1, 50);
         self.twitch_client_id = self.twitch_client_id.trim().to_string();
         self.bet = self.bet.sanitized();
         self.icons = self.icons.sanitized();
@@ -307,22 +516,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn older_settings_get_the_neutral_palette() {
+    fn the_overlay_always_shows_unless_told_to_hide() {
         let s: AppSettings = serde_json::from_str(r#"{"onboarded":true}"#).expect("parses");
-        assert_eq!(s.colors, Colors::default());
-        assert_eq!(s.colors.palette, Palette::Neutral);
-        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"custom","custom":[[1,2,3],[4,5,6]]}}"#).expect("parses");
+        assert_eq!((s.overlay_hide, s.overlay_hold_secs), (false, 30));
+        let s: AppSettings = serde_json::from_str(r#"{"overlayHide":true,"overlayHoldSecs":9999}"#).expect("parses");
+        assert_eq!((s.overlay_hide, s.sanitized().overlay_hold_secs), (true, 300));
+    }
+
+    #[test]
+    fn older_settings_carry_over_to_each_style() {
+        let parse = |j: &str| serde_json::from_str::<AppSettings>(j).expect("parses").colors;
+        let c = parse(r#"{"onboarded":true}"#);
+        assert_eq!(c, Colors::default());
+        assert_eq!(*c.look(), StyleLook::default());
         // Saved before the card colour existed: it gets the default card.
-        assert_eq!(s.colors, Colors { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]], card: Colors::default().card, font: Font::Classic });
-        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"monochrome","card":[9,8,7]}}"#).expect("parses");
-        assert_eq!((s.colors.palette, s.colors.card), (Palette::Monochrome, [9, 8, 7]));
-        // A palette that was removed opens in Neutral and keeps the rest.
-        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"ember","card":[9,8,7]}}"#).expect("parses");
-        assert_eq!((s.colors.palette, s.colors.card), (Palette::Neutral, [9, 8, 7]));
-        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"navy"}}"#).expect("parses");
-        assert_eq!(s.colors.palette, Palette::Navy);
-        let s: AppSettings = serde_json::from_str(r#"{"colors":{"palette":"navy","font":"bubbly"}}"#).expect("parses");
-        assert_eq!((s.colors.palette, s.colors.font), (Palette::Navy, Font::Bubbly));
+        let c = parse(r#"{"colors":{"palette":"custom","custom":[[1,2,3],[4,5,6]]}}"#);
+        assert_eq!(*c.look(), StyleLook { palette: Palette::Custom, custom: [[1, 2, 3], [4, 5, 6]], ..StyleLook::default() });
+        let c = parse(r#"{"colors":{"palette":"monochrome","card":[9,8,7]}}"#);
+        assert_eq!((c.look().palette, c.look().card), (Palette::Monochrome, [9, 8, 7]));
+        // A palette that was removed opens as Dial's own and keeps the rest.
+        let c = parse(r#"{"colors":{"palette":"ember","card":[9,8,7]}}"#);
+        assert_eq!((c.look().palette, c.look().card), (Palette::Signature, [9, 8, 7]));
+        // Dial and Bar share the old palette, font and finish; the other
+        // styles share the old style palette and font, and stay solid.
+        let c = parse(r#"{"colors":{"palette":"navy","font":"bubbly","finish":"glass","shape":"bar","stylePalette":"redline","styleFont":"wide"}}"#);
+        assert_eq!(c.shape, Shape::Bar);
+        for shape in Shape::ALL {
+            let l = c.styles.get(shape);
+            let want = if shape.themed() { (Palette::Navy, Some(Font::Bubbly), Finish::Glass) } else { (Palette::Redline, Some(Font::Wide), Finish::Solid) };
+            assert_eq!((l.palette, l.font, l.finish), want, "{shape:?}");
+        }
+        // Classic was Dial's own font.
+        let c = parse(r#"{"colors":{"palette":"navy","font":"classic"}}"#);
+        assert_eq!((c.look().palette, c.look().font), (Palette::Navy, None));
+        let c = parse(r#"{"colors":{"shape":"tote"}}"#);
+        assert_eq!((c.shape, *c.look()), (Shape::Tote, StyleLook::default()));
+    }
+
+    #[test]
+    fn each_style_keeps_its_own_look() {
+        let mut c = Colors { shape: Shape::Tug, ..Colors::default() };
+        c.look_mut().palette = Palette::Pastel;
+        c.look_mut().font = Some(Font::Arcade);
+        c.shape = Shape::Odds;
+        assert_eq!(*c.look(), StyleLook::default());
+        let back: Colors = serde_json::from_str(&serde_json::to_string(&c).expect("saves")).expect("parses");
+        assert_eq!(back, c);
+        assert_eq!((back.styles.tug.palette, back.styles.tug.font), (Palette::Pastel, Some(Font::Arcade)));
     }
 
     #[test]

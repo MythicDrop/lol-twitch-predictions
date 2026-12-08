@@ -305,6 +305,19 @@ impl PredictionMachine {
         }
     }
 
+    /// Betting closed and chat was too quiet to make it a real prediction.
+    /// Cancels iff one is open.
+    pub fn on_quiet_cancel(&mut self) -> Option<PredictionIntent> {
+        if self.has_open_prediction() {
+            self.state = PredictionState::Canceled;
+            Some(PredictionIntent::CancelPrediction {
+                reason: CancelReason::Quiet,
+            })
+        } else {
+            None
+        }
+    }
+
     /// The streamer/mod hit "Cancel current prediction". Cancels iff one is open.
     pub fn on_manual_cancel(&mut self) -> Option<PredictionIntent> {
         if self.has_open_prediction() {

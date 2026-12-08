@@ -6,7 +6,7 @@
 
 use egui::epaint::text::{FontTweak, VariationCoords};
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
-pub use core_bot::store::Font;
+pub use core_bot::store::{Finish, Font, Shape as CardShape};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ pub const ON_LIGHT: Color32 = Color32::from_rgb(0x11, 0x11, 0x16);
 
 /// Each side's colour: the fill, a lighter tint for its words, and a dark
 /// one for words on the fill.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Hue {
     pub fill: Color32,
     pub ink: Color32,
@@ -82,6 +82,24 @@ pub struct Look {
     pub sides: [Hue; 2],
     /// The card's numbers and words.
     pub font: Font,
+    /// The stream overlay's shape and finish.
+    pub shape: CardShape,
+    pub finish: Finish,
+    /// The styles beyond Dial and Bar: a palette in place of their own
+    /// colours, and a font in place of their own.
+    pub style: Option<Swatch>,
+    pub style_font: Option<Font>,
+}
+
+/// A palette as the styles beyond Dial and Bar use it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Swatch {
+    /// The card, the chips on it, its words and its quiet words.
+    pub card: Color32,
+    pub alt: Color32,
+    pub ink: Color32,
+    pub dim: Color32,
+    pub sides: [Hue; 2],
 }
 
 pub const NEUTRAL: Look = Look {
@@ -104,6 +122,10 @@ pub const NEUTRAL: Look = Look {
         Hue { fill: rgb(0xec5454), ink: rgb(0xf5a8a8), on: rgb(0x420f0f) },
     ],
     font: Font::Classic,
+    shape: CardShape::Dial,
+    finish: Finish::Solid,
+    style: None,
+    style_font: None,
 };
 
 pub const PASTEL: Look = Look {
@@ -126,10 +148,38 @@ pub const PASTEL: Look = Look {
         Hue { fill: rgb(0xff8fc8), ink: rgb(0xffc2e2), on: rgb(0x4a1533) },
     ],
     font: Font::Classic,
+    shape: CardShape::Dial,
+    finish: Finish::Solid,
+    style: None,
+    style_font: None,
 };
 
 impl Look {
+    /// The picked style in its own look. The window takes the same colours:
+    /// a palette's, or the style's own around its card.
     pub fn of(c: &core_bot::store::Colors) -> Self {
+        use core_bot::store::Palette;
+        let s = c.look();
+        let themed = c.shape.themed();
+        let base = Look::palette(s.palette, s);
+        let style = (s.palette != Palette::Signature).then_some(Swatch { card: base.card[0], alt: base.pill, ink: base.text, dim: base.dim, sides: base.sides });
+        let base = if themed || style.is_some() {
+            base
+        } else {
+            let (card, _, sides) = crate::board::signature(c.shape);
+            let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+            // Some styles give both sides one colour; the window still
+            // tells them apart.
+            let sides = if sides[0] == sides[1] { NEUTRAL.sides } else { sides.map(|x| Hue::of(rgb(x))) };
+            Look::around(rgb(card), sides)
+        };
+        let font = s.font.unwrap_or(if themed { Font::Classic } else { crate::board::own_font(c.shape) });
+        let finish = if themed { s.finish } else { Finish::Solid };
+        Look { font, shape: c.shape, finish, style, style_font: s.font, ..base }
+    }
+
+    /// One palette's colours; Signature (a style's own) reads as Neutral here.
+    fn palette(palette: core_bot::store::Palette, c: &core_bot::store::StyleLook) -> Self {
         use core_bot::store::Palette;
         // Colours from Radix Colors' dark scales (github.com/radix-ui/colors,
         // src/dark.ts). A dark card keeps the window in its own colour, only
@@ -140,8 +190,8 @@ impl Look {
             let l = Look::around([c.r(), c.g(), c.b()], [hue(a), hue(b)]);
             if l.text == TEXT { Look { page: [lerp_color(c, Color32::BLACK, 0.15), lerp_color(c, Color32::BLACK, 0.45)], ..l } } else { l }
         };
-        let look = match c.palette {
-            Palette::Neutral => NEUTRAL,
+        match palette {
+            Palette::Neutral | Palette::Signature => NEUTRAL,
             Palette::Pastel => PASTEL,
             // pink 3; sky 11, pink 11
             Palette::Bubblegum => sweet(0x37172f, 0x75c7f0, 0xff8dcc),
@@ -152,8 +202,13 @@ impl Look {
             // blue 5; orange 11, pink 11 (yellow on blue mixes to olive in the dim wedges)
             Palette::Navy => sweet(0x004074, 0xffa057, 0xff8dcc),
             Palette::Custom => Look::around(c.card, [Hue::of(c.custom[0]), Hue::of(c.custom[1])]),
-        };
-        Look { font: c.font, ..look }
+        }
+    }
+
+    /// The look for a card inside the app's window: always the dial, which
+    /// fits its narrow column; the overlay's shape is for the stream.
+    pub fn in_window(&self) -> Look {
+        Look { shape: CardShape::Dial, ..*self }
     }
 
     /// The card's font at `size`.
@@ -469,7 +524,7 @@ mod tests {
     #[test]
     fn window_words_read_on_every_palette() {
         for palette in [Palette::Neutral, Palette::Pastel, Palette::Bubblegum, Palette::Monochrome, Palette::Redline, Palette::Navy] {
-            let look = Look::of(&Colors { palette, ..Colors::default() });
+            let look = Look::of(&Colors::with(core_bot::store::Shape::Dial, core_bot::store::StyleLook { palette, ..core_bot::store::StyleLook::default() }));
             let w = Words::on(&look.page);
             for b in look.page {
                 assert!(contrast(w.text, b) >= 4.5, "{palette:?} text");

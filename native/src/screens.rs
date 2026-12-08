@@ -10,7 +10,7 @@ use crate::when;
 use crate::{Bridge, Icon};
 use core_bot::app::{now, Action, LoginView, Snapshot};
 use core_bot::bot::HistoryEntry;
-use core_bot::store::{AppSettings, Bet, Icons, Palette, BET_N_MAX, BET_N_MIN, ICON_MAX};
+use core_bot::store::{AppSettings, Bet, Colors, Icons, Palette, StyleLook, BET_N_MAX, BET_N_MIN, ICON_MAX};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Rect, Response, RichText, Sense, Ui, UiBuilder, Vec2};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -32,8 +32,7 @@ enum Page {
 /// One page inside Settings, opened from its list.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
-    Colors,
-    Icons,
+    Overlay,
     Prediction,
     Games,
     Pc,
@@ -45,8 +44,7 @@ enum Section {
 impl Section {
     fn title(self) -> &'static str {
         match self {
-            Section::Colors => "Colors",
-            Section::Icons => "Icons",
+            Section::Overlay => "Overlay",
             Section::Prediction => "Question and answers",
             Section::Games => "Games",
             Section::Pc => "Startup and updates",
@@ -59,8 +57,7 @@ impl Section {
     /// Its picture in the list, from Windows' colour emoji.
     fn emoji(self) -> &'static str {
         match self {
-            Section::Colors => "🎨",
-            Section::Icons => "😎",
+            Section::Overlay => "🎨",
             Section::Prediction => "💬",
             Section::Games => "⚔️",
             Section::Pc => "💻",
@@ -69,6 +66,14 @@ impl Section {
             Section::About => "ℹ️",
         }
     }
+}
+
+/// The moment the Overlay page's sample shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Open,
+    Locked,
+    Result,
 }
 
 pub struct App {
@@ -87,8 +92,19 @@ pub struct App {
     board: Scoreboard,
     sample: Scoreboard,
     /// The small card beside Custom's pickers.
-    custom_sample: Scoreboard,
+    /// The custom colour rows sit under the preview, in its own column.
+    colours_beside: bool,
+    /// The Shape and Finish pickers' small cards.
+    shape_samples: [Scoreboard; 11],
+    finish_samples: [Scoreboard; 3],
     demo: Demo,
+    /// The Overlay page's sample: the moment it shows, and when its
+    /// coming and going started, while it plays.
+    stage: Stage,
+    playing: Option<f64>,
+    /// The window is wide enough for side-by-side columns (`WIDE`). It
+    /// always is at `MIN_SIZE` or more; the one column stays as a fallback.
+    wide: bool,
     /// The overlay shows the moving sample card, for placing it in OBS.
     /// Turns itself off when a real prediction starts.
     overlay_sample: bool,
@@ -110,7 +126,13 @@ pub struct App {
     toast: Option<(String, f64)>,
     notice_id: u64,
     overlay: bool,
+    /// The overlay guide was put away ("Got it") until the overlay next opens.
+    overlay_guide_done: bool,
     overlay_board: Scoreboard,
+    /// The overlay's card coming and going, when it hides during the game.
+    overlay_presence: board::Presence,
+    /// The shape the overlay window was last sized for.
+    overlay_shape: Option<theme::CardShape>,
     chroma: bool,
     /// Answer labels being typed in Settings.
     label_edit: [String; 2],
@@ -166,6 +188,31 @@ fn autostart() -> fastframe_autostart::Autostart {
 }
 
 impl App {
+    /// Opened on Settings' Overlay page, for a look at it in a test.
+    #[cfg(test)]
+    pub fn on_overlay_page(mut self) -> Self {
+        if let Some(snap) = self.bridge.snapshot() {
+            self.open_page(Page::Settings, &snap);
+        }
+        self.section = Some(Section::Overlay);
+        self
+    }
+
+    /// Home with the overlay window open.
+    #[cfg(test)]
+    pub fn with_overlay_open(mut self) -> Self {
+        self.overlay = true;
+        self
+    }
+
+    /// As `on_overlay_page`, on About.
+    #[cfg(test)]
+    pub fn on_about_page(mut self) -> Self {
+        self = self.on_overlay_page();
+        self.section = Some(Section::About);
+        self
+    }
+
     pub fn new(bridge: Bridge, start: Start) -> Self {
         Self {
             bridge,
@@ -179,8 +226,13 @@ impl App {
             last_n: BET_DEFAULT_N,
             board: Scoreboard::default(),
             sample: Scoreboard::default(),
-            custom_sample: Scoreboard::default(),
+            colours_beside: false,
+            shape_samples: Default::default(),
+            finish_samples: Default::default(),
             demo: Demo::new(),
+            stage: Stage::Open,
+            playing: None,
+            wide: false,
             overlay_sample: false,
             whats_new: None,
             tray: None,
@@ -193,7 +245,10 @@ impl App {
             toast: None,
             notice_id: 0,
             overlay: false,
+            overlay_guide_done: false,
             overlay_board: Scoreboard::default(),
+            overlay_presence: board::Presence::default(),
+            overlay_shape: None,
             chroma: false,
             label_edit: [String::new(), String::new()],
             colors_changed: None,
@@ -292,6 +347,18 @@ impl App {
         self.page = page;
     }
 
+    /// Onto another Settings page: what's half typed on this one is kept.
+    fn go_section(&mut self, section: Section) {
+        self.commit_title();
+        self.commit_labels();
+        if self.colors_changed.take().is_some() {
+            self.save();
+        }
+        self.disconnect_armed = false;
+        self.remove_armed = false;
+        self.section = Some(section);
+    }
+
     fn read_autostart(&self) {
         let (slot, ctx) = (self.autostart.clone(), self.bridge.ctx.clone());
         std::thread::spawn(move || {
@@ -351,12 +418,13 @@ impl App {
             if self.colors_changed.take().is_some() {
                 self.save();
             }
-            if self.section.take().is_some() {
+            if self.section.take().is_some() && !self.wide {
                 self.disconnect_armed = false;
                 self.remove_armed = false;
                 return;
             }
         }
+        self.section = None;
         self.page = Page::Home;
     }
 
@@ -477,6 +545,8 @@ impl App {
 
         // Words only off the main screen, where the card says it all.
         let crumb = match (self.page, &snap.login, snap.onboarded) {
+            // Wide, the sidebar says which page is open.
+            (Page::Settings, ..) if self.wide => "Settings",
             (Page::Settings, ..) => self.section.map_or("Settings", Section::title),
             (Page::Bet, ..) => "Next game",
             (_, Some(_), _) => "Approve on Twitch",
@@ -484,7 +554,43 @@ impl App {
         };
         self.header(ui, header, snap, crumb, look);
 
-        let body_rect = Rect::from_min_max(pos2(full.left(), header.bottom()), full.max);
+        let mut body_rect = Rect::from_min_max(pos2(full.left(), header.bottom()), full.max);
+        self.wide = full.width() >= WIDE;
+        let home = self.page == Page::Home && snap.login.is_none() && snap.onboarded;
+        if self.wide && self.page == Page::Settings {
+            self.settings_wide(ui, body_rect, snap, look);
+        } else if self.wide && home {
+            self.home_wide(ui, body_rect, snap, look);
+        } else {
+            if self.wide {
+                // One column, kept to a readable width in the middle.
+                let w = (COLUMN + 2.0 * GUTTER).min(body_rect.width());
+                body_rect = Rect::from_center_size(pos2(body_rect.center().x, body_rect.center().y), vec2(w, body_rect.height()));
+            }
+            self.narrow_body(ui, body_rect, snap, look);
+        }
+
+        fastframe_titlebar::controls(
+            ui,
+            &fastframe_titlebar::Style { icon: ink_dim(), button: look.page[0], header_height: HEADER },
+            &fastframe_titlebar::Labels::default(),
+        );
+        fastframe_titlebar::resize(ui);
+    }
+
+    /// The pages in one column, as in a narrow window.
+    fn narrow_body(&mut self, ui: &mut Ui, mut body_rect: Rect, snap: &Snapshot, look: &Look) {
+        // The Overlay page keeps its sample in sight while its pickers scroll.
+        if self.page == Page::Settings && self.section == Some(Section::Overlay) {
+            self.colours_beside = false;
+            let band = Rect::from_min_size(body_rect.min, vec2(body_rect.width(), PREVIEW_H));
+            ui.scope_builder(UiBuilder::new().max_rect(band.shrink2(vec2(GUTTER, 0.0))), |ui| {
+                ui.add_space(8.0);
+                self.overlay_preview(ui, look, 150.0);
+            });
+            ui.painter().line_segment([pos2(band.left(), band.bottom() - 0.5), pos2(band.right(), band.bottom() - 0.5)], egui::Stroke::new(1.0, look.pill_rim));
+            body_rect.min.y = band.bottom();
+        }
         ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
             // Each page keeps its own scroll, so a page opens at its top.
             let scroll = (self.page as u8, self.section.map(|s| s as u8));
@@ -503,13 +609,122 @@ impl App {
                     });
             });
         });
+    }
 
-        fastframe_titlebar::controls(
-            ui,
-            &fastframe_titlebar::Style { icon: ink_dim(), button: look.page[0], header_height: HEADER },
-            &fastframe_titlebar::Labels::default(),
-        );
-        fastframe_titlebar::resize(ui);
+    /// Settings in a wide window: its pages down a sidebar, the open one
+    /// beside it, and for Overlay the sample in a column of its own.
+    fn settings_wide(&mut self, ui: &mut Ui, body: Rect, snap: &Snapshot, look: &Look) {
+        let section = *self.section.get_or_insert(Section::Overlay);
+        let side = Rect::from_min_size(body.min, vec2(SIDEBAR_W, body.height()));
+        ui.painter().rect_filled(side, 0, Color32::from_black_alpha(36));
+        ui.painter().vline(side.right() - 0.5, side.y_range(), egui::Stroke::new(1.0, look.pill_rim));
+        ui.scope_builder(UiBuilder::new().max_rect(side), |ui| {
+            egui::ScrollArea::vertical().id_salt("settings sidebar").auto_shrink([false, false]).show(ui, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 24 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (group, pages) in [("STREAM", &[Section::Overlay, Section::Prediction, Section::Games][..]), ("APP", &[Section::Pc, Section::Twitch, Section::Data, Section::About][..])] {
+                        eyebrow(ui, group);
+                        ui.add_space(6.0);
+                        for &page in pages {
+                            if nav_row(ui, page, page == section).clicked() && page != section {
+                                self.go_section(page);
+                            }
+                        }
+                        ui.add_space(18.0);
+                    }
+                });
+            });
+        });
+
+        let mut content = Rect::from_min_max(pos2(side.right(), body.top()), body.max);
+        if section == Section::Overlay {
+            let pw = (content.width() * 0.45).clamp(320.0, 560.0);
+            if content.width() - pw >= 420.0 {
+                let column = Rect::from_min_max(pos2(content.right() - pw, content.top()), content.max);
+                ui.painter().vline(column.left() + 0.5, column.y_range(), egui::Stroke::new(1.0, look.pill_rim));
+                ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+                    egui::ScrollArea::vertical().id_salt("settings preview").auto_shrink([false, false]).show(ui, |ui| {
+                        egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 24, top: 16, bottom: 24 }).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            eyebrow(ui, "PREVIEW");
+                            ui.add_space(10.0);
+                            let h = (ui.available_height() - 400.0).clamp(120.0, 300.0);
+                            self.overlay_preview(ui, look, h);
+                            ui.add_space(12.0);
+                            para(ui, "Each change shows here first. Open, Locked and Result show the card at each moment; In and out plays it leaving and coming back.", ink_faint());
+                            ui.add_space(20.0);
+                            self.colour_pickers(ui, look, 8.0);
+                        });
+                    });
+                });
+                content.max.x = column.left();
+                self.colours_beside = true;
+            } else {
+                self.colours_beside = false;
+                let band = Rect::from_min_size(content.min, vec2(content.width(), PREVIEW_H));
+                ui.scope_builder(UiBuilder::new().max_rect(band.shrink2(vec2(24.0, 0.0))), |ui| {
+                    ui.add_space(8.0);
+                    self.overlay_preview(ui, look, 150.0);
+                });
+                ui.painter().hline(band.x_range(), band.bottom() - 0.5, egui::Stroke::new(1.0, look.pill_rim));
+                content.min.y = band.bottom();
+            }
+        }
+        // Wide enough for three tiles a row, never so wide they swell.
+        content.max.x = content.max.x.min(content.left() + PAGE_W + 48.0);
+        ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
+            egui::ScrollArea::vertical().id_salt(("settings wide", section as u8)).auto_shrink([false, false]).show(ui, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 24, top: 12, bottom: 32 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if section != Section::Overlay {
+                        theme::text(ui.painter(), ui.cursor().min + vec2(0.0, 14.0), Align2::LEFT_CENTER, section.title(), bold(L), ink_text());
+                        ui.add_space(40.0);
+                    }
+                    self.settings_page(ui, snap, look);
+                    if section == Section::About {
+                        ui.add_space(24.0);
+                        support_card(ui, look);
+                    }
+                });
+            });
+        });
+    }
+
+    /// Home in a wide window: the card and what controls it on the left,
+    /// recent games on the right.
+    fn home_wide(&mut self, ui: &mut Ui, body: Rect, snap: &Snapshot, look: &Look) {
+        // A wide style (a scorebug, a tote board) gets a wider column, so its
+        // card isn't a thin strip; recent games keep at least 360.
+        let card_w = (300.0 * board::shape_aspect(&board_of(snap), look)).clamp(HOME_W, (body.width() - 360.0 - 2.0 * GUTTER).max(HOME_W));
+        let left = Rect::from_min_size(body.min, vec2((card_w + 2.0 * GUTTER).min(body.width() * 0.66), body.height()));
+        let right = Rect::from_min_max(pos2(left.right(), body.top()), body.max);
+        ui.painter().vline(right.left() + 0.5, right.y_range(), egui::Stroke::new(1.0, look.pill_rim));
+        ui.scope_builder(UiBuilder::new().max_rect(left), |ui| {
+            egui::ScrollArea::vertical().id_salt("home left").auto_shrink([false, false]).show(ui, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin { left: GUTTER as i8, right: GUTTER as i8, top: 8, bottom: 32 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.main_top(ui, snap, look);
+                });
+            });
+        });
+        ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
+            egui::ScrollArea::vertical().id_salt("home right").auto_shrink([false, false]).show(ui, |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 24, top: 8, bottom: 32 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width().min(PAGE_W + 120.0));
+                    if self.overlay {
+                        ui.add_space(8.0);
+                        self.overlay_guide(ui, look);
+                        ui.add_space(24.0);
+                    }
+                    eyebrow(ui, "RECENT GAMES");
+                    if snap.history.is_empty() {
+                        ui.add_space(8.0);
+                        para(ui, "Each game with a prediction shows up here, with how it went.", ink_faint());
+                    }
+                    main_history(ui, snap);
+                });
+            });
+        });
     }
 
     fn header(&mut self, ui: &mut Ui, r: Rect, snap: &Snapshot, crumb: &str, look: &Look) {
@@ -556,6 +771,7 @@ impl App {
             };
             if header_pill(ui, b, "overlay", Some("Overlay"), None, Some(light), &tip).clicked() {
                 self.overlay = !self.overlay;
+                self.overlay_guide_done = false;
             }
         }
 
@@ -583,7 +799,7 @@ impl App {
         }
         let b = self.demo.board();
         let rect = card_rect(ui, 0.78, &b);
-        self.sample.show(ui, rect, &b, look, &snap.settings.icons);
+        self.sample.show(ui, rect, &b, &look.in_window(), &snap.settings.icons);
         ui.add_space(16.0);
 
         let tw = &snap.twitch;
@@ -787,6 +1003,29 @@ fn bug_details() -> String {
 /// Surprise me's picture.
 const SURPRISE: &str = "🎲";
 
+/// Recent games, one group per stream: a gap of SESSION_GAP_MS starts a new
+/// one. Each group's header says when, and how it went.
+fn main_history(ui: &mut Ui, snap: &Snapshot) {
+    let games = snap.history.iter().take(20).collect::<Vec<_>>();
+    let today = when::local((now() * 1000.0) as u64);
+    let mut start = 0;
+    while start < games.len() {
+        let mut end = start + 1;
+        while end < games.len() && games[end - 1].at.saturating_sub(games[end].at) < SESSION_GAP_MS {
+            end += 1;
+        }
+        let session = &games[start..end];
+        ui.add_space(24.0);
+        session_header(ui, session, today, &snap.settings.icons);
+        ui.add_space(8.0);
+        for g in session {
+            history_row(ui, g, &snap.settings.icons);
+            ui.add_space(8.0);
+        }
+        start = end;
+    }
+}
+
 fn bet_short(b: &Bet) -> String {
     match b {
         Bet::Win => "Win or lose".into(),
@@ -797,6 +1036,12 @@ fn bet_short(b: &Bet) -> String {
 
 impl App {
     fn main_screen(&mut self, ui: &mut Ui, snap: &Snapshot, look: &Look) {
+        self.main_top(ui, snap, look);
+        main_history(ui, snap);
+    }
+
+    /// The card, refund or the overlay sample, the next game and updates.
+    fn main_top(&mut self, ui: &mut Ui, snap: &Snapshot, look: &Look) {
         let st = status(snap);
         let b = board_of(snap);
         if matches!(b.phase, Phase::Open { .. }) {
@@ -804,7 +1049,8 @@ impl App {
         }
         self.twitch_alert(ui, snap, look);
         self.whats_new_banner(ui, look);
-        let rect = card_rect(ui, 1.0, &b);
+        // The card as it looks on stream, in the style picked in Settings.
+        let rect = card_rect_at(ui, 1.0, board::shape_aspect(&b, look));
         self.board.show(ui, rect, &b, look, &snap.settings.icons);
         ui.add_space(16.0);
 
@@ -813,12 +1059,11 @@ impl App {
             ui.add_space(16.0);
         } else {
             self.hold_from = None;
-            // While the overlay is open: a sample card on it, to place it in OBS.
-            if self.overlay {
-                let text = if self.overlay_sample { "Stop the overlay sample" } else { "Show a sample on the overlay" };
-                if pill(ui, text, None, Kind::Quiet, true, true).on_hover_text("A moving sample card, to place the overlay in OBS. It stops by itself when a prediction opens.").clicked() {
-                    self.overlay_sample = !self.overlay_sample;
-                }
+            // While the overlay is open: what that window is, why it's empty,
+            // and how it gets on stream (the README's OBS steps). In a wide
+            // window it's at the top of the right column instead.
+            if self.overlay && !self.wide {
+                self.overlay_guide(ui, look);
                 ui.add_space(16.0);
             }
         }
@@ -827,27 +1072,35 @@ impl App {
         // never the one already open.
         self.next_game(ui, snap, look);
         self.update_row(ui, st.live);
+    }
 
-        // Recent games, one group per stream: a gap of SESSION_GAP_MS starts
-        // a new one. Each group's header says when, and how it went.
-        let games = snap.history.iter().take(20).collect::<Vec<_>>();
-        let today = when::local((now() * 1000.0) as u64);
-        let mut start = 0;
-        while start < games.len() {
-            let mut end = start + 1;
-            while end < games.len() && games[end - 1].at.saturating_sub(games[end].at) < SESSION_GAP_MS {
-                end += 1;
-            }
-            let session = &games[start..end];
-            ui.add_space(24.0);
-            session_header(ui, session, today, &snap.settings.icons);
-            ui.add_space(8.0);
-            for g in session {
-                history_row(ui, g, &snap.settings.icons);
-                ui.add_space(8.0);
-            }
-            start = end;
+    /// The overlay's own window, explained: it's see-through and empty until
+    /// a prediction opens, how to add it to OBS, and a sample card to place it.
+    fn overlay_guide(&mut self, ui: &mut Ui, look: &Look) {
+        if self.overlay_guide_done {
+            return;
         }
+        egui::Frame::NONE.fill(look.panel).corner_radius(18).inner_margin(16).show(ui, |ui| {
+            label_strong(ui, "The overlay is open in its own window");
+            ui.add_space(6.0);
+            para(ui, "It's see-through and stays empty until a prediction opens, so nothing shows on stream while there's nothing to vote on.", ink_faint());
+            ui.add_space(10.0);
+            label_strong(ui, "Put it on stream");
+            ui.add_space(4.0);
+            para(ui, "In OBS, add a Game Capture source. Set Mode to Capture specific window, pick Prediction overlay, and tick Allow Transparency.", ink_faint());
+            ui.add_space(6.0);
+            para(ui, "A black box instead? Click the overlay window, press G for a green background, capture it with Window Capture and add a Chroma Key filter.", ink_faint());
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let text = if self.overlay_sample { "Stop the sample" } else { "Show a sample card" };
+                if pill(ui, text, None, Kind::Quiet, true, false).on_hover_text("A moving sample card on the overlay, to place it in OBS. It stops by itself when a prediction opens.").clicked() {
+                    self.overlay_sample = !self.overlay_sample;
+                }
+                if pill(ui, "Got it", None, Kind::Quiet, true, false).on_hover_text("Hides this until you next open the overlay").clicked() {
+                    self.overlay_guide_done = true;
+                }
+            });
+        });
     }
 
     /// One panel: the next game's bet (opens its page) and a round Pause,
@@ -1139,8 +1392,7 @@ impl App {
     fn settings_page(&mut self, ui: &mut Ui, snap: &Snapshot, look: &Look) {
         match self.section {
             None => self.settings_list(ui, snap, look),
-            Some(Section::Colors) => self.colors_section(ui, look),
-            Some(Section::Icons) => self.icons_section(ui, look),
+            Some(Section::Overlay) => self.overlay_section(ui, look),
             Some(Section::Prediction) => self.prediction_section(ui),
             Some(Section::Games) => self.games_section(ui),
             Some(Section::Pc) => self.pc_section(ui),
@@ -1153,22 +1405,14 @@ impl App {
     /// Settings' first page: a link to each page, with what it's set to now.
     fn settings_list(&mut self, ui: &mut Ui, snap: &Snapshot, look: &Look) {
         let d = &self.draft;
-        let palette = match d.colors.palette {
-            Palette::Neutral => "Neutral",
-            Palette::Pastel => "Pastel",
-            Palette::Bubblegum => "Bubblegum",
-            Palette::Monochrome => "Monochrome",
-            Palette::Redline => "Redline",
-            Palette::Navy => "Navy",
-            Palette::Custom => "Custom",
-        };
-        let mut icons = d.icons.clone();
-        let picked = icons.all_mut().iter().filter(|s| !s.is_empty()).count();
-        let icons_now = match picked {
-            0 => "Default".to_string(),
-            1 => "1 changed".to_string(),
-            n => format!("{n} changed"),
-        };
+        // The style, its colours when they aren't its own, and whether it hides.
+        let mut overlay = vec![style_name(d.colors.shape)];
+        if d.colors.look().palette != Palette::Signature {
+            overlay.push(palette_name(d.colors.look().palette));
+        }
+        if d.overlay_hide {
+            overlay.push("hides during games");
+        }
         let window = WINDOWS.iter().find(|(s, _)| *s == d.window_secs).map_or_else(|| format!("{}s", d.window_secs), |(_, l)| (*l).to_string());
         let [a, b] = &d.labels;
         let q = &d.queues;
@@ -1184,9 +1428,8 @@ impl App {
         let pc = format!("{starts} · updates {}", if d.auto_update { "on" } else { "off" });
         let twitch = if snap.twitch.connected { format!("Signed in as {}", snap.twitch.login) } else { "Not connected".to_string() };
         let stream = [
-            (Section::Colors, palette.to_string()),
-            (Section::Icons, icons_now),
-            (Section::Prediction, format!("{a} or {b} · {window} to predict")),
+            (Section::Overlay, overlay.join(" · ")),
+            (Section::Prediction, format!("{a} or {b} · {window} to predict{}", if d.quiet_cancel { " · refunds if quiet" } else { "" })),
             (Section::Games, games),
         ];
         let app = [
@@ -1258,6 +1501,29 @@ impl App {
         if let Some(i) = segments(ui, "window", &labels, sel) {
             self.draft.window_secs = WINDOWS[i].0;
             self.save();
+        }
+
+        ui.add_space(24.0);
+        let mut quiet = self.draft.quiet_cancel;
+        if toggle_row(ui, "Refund if chat is quiet", &mut quiet) {
+            self.draft.quiet_cancel = quiet;
+            self.save();
+        }
+        if quiet {
+            ui.add_space(4.0);
+            label_strong(ui, "At least this many people");
+            ui.add_space(8.0);
+            const MINS: [(u32, &str); 4] = [(2, "2"), (3, "3"), (5, "5"), (10, "10")];
+            let sel = MINS.iter().position(|(n, _)| *n == self.draft.quiet_min);
+            let labels: Vec<&str> = MINS.iter().map(|(_, l)| *l).collect();
+            if let Some(i) = segments(ui, "quiet min", &labels, sel) {
+                self.draft.quiet_min = MINS[i].0;
+                self.save();
+            }
+            ui.add_space(4.0);
+            para(ui, "When betting closes with fewer people than this, or with nobody on one side, everyone gets their points back. No result shows on stream: the overlay just waits for the next game.", ink_faint());
+        } else {
+            para(ui, "Every prediction plays out, however few people join in.", ink_faint());
         }
     }
 
@@ -1377,93 +1643,193 @@ impl App {
         para(ui, RIOT_DISCLAIMER, ink_faint());
     }
 
-    /// A small sample card in the colours and icons being picked, so a
-    /// change shows before it's on stream.
-    fn preview(&mut self, ui: &mut Ui, look: &Look) {
-        let b = self.demo.board();
-        let rect = card_rect(ui, 0.5, &b);
+    /// The Overlay page's sample, pinned above it: the picked style in its
+    /// look, at the moment picked below it, or coming and going.
+    fn overlay_preview(&mut self, ui: &mut Ui, look: &Look, card_h: f32) {
+        let t = ui.input(|i| i.time);
+        if self.stage == Stage::Open && ui.input(|i| i.viewport().focused.unwrap_or(true)) {
+            ui.ctx().request_repaint_after(self.demo.advance(t));
+        }
+        let mut b = self.demo.board();
+        b.phase = match self.stage {
+            Stage::Open => b.phase,
+            Stage::Locked => Phase::Locked,
+            Stage::Result => Phase::Final { first_won: true },
+        };
+        // Coming and going: out, a beat away, then back in.
+        let reveal = self.playing.and_then(|at| {
+            let s = t - at;
+            let away = board::EXIT_SECS + 0.5;
+            let reveal = |shown: bool, s: f64, secs: f64| board::Reveal { shown, moved: (s / secs).min(1.0) as f32, secs: s, next: None };
+            if s < away {
+                Some(reveal(false, s, board::EXIT_SECS))
+            } else if s < away + 1.6 {
+                Some(reveal(true, s - away, board::ENTER_SECS))
+            } else {
+                None
+            }
+        });
+        if reveal.is_some() {
+            ui.ctx().request_repaint();
+        } else {
+            self.playing = None;
+        }
+        let card_h = card_h.min(ui.available_width() / board::shape_aspect(&b, look));
+        let (room, _) = ui.allocate_exact_size(vec2(ui.available_width(), card_h), Sense::hover());
+        let rect = fit(room, board::shape_aspect(&b, look));
         let icons = self.draft.icons.clone();
-        self.sample.show(ui, rect, &b, look, &icons);
-        ui.add_space(16.0);
+        self.sample.show_coming(ui, rect, &b, look, &icons, reveal);
+        ui.add_space(10.0);
+        let sel = if self.playing.is_some() { 3 } else { self.stage as usize };
+        match segments(ui, "preview stage", &["Open", "Locked", "Result", "In and out"], Some(sel)) {
+            Some(0) => self.stage = Stage::Open,
+            Some(1) => self.stage = Stage::Locked,
+            Some(2) => self.stage = Stage::Result,
+            Some(_) => self.playing = Some(t),
+            None => {}
+        }
     }
 
-    /// Colors: the sample card, the ready-made palettes as small cards, then
-    /// Custom with its own small card beside a picker for the card and each side.
-    fn colors_section(&mut self, ui: &mut Ui, look: &Look) {
-        self.preview(ui, look);
-
-        // The ready-made palettes: small cards, three to a row, each in its
-        // own card colour with its two sides as a tiny dial.
-        const PALETTES: [(Palette, &str); 6] = [
-            (Palette::Neutral, "Neutral"),
-            (Palette::Pastel, "Pastel"),
-            (Palette::Bubblegum, "Bubblegum"),
-            (Palette::Monochrome, "Monochrome"),
-            (Palette::Redline, "Redline"),
-            (Palette::Navy, "Navy"),
-        ];
+    /// Overlay: its style, how that style looks, and when it's on stream.
+    /// The sample above shows each change.
+    fn overlay_section(&mut self, ui: &mut Ui, look: &Look) {
         let gap = 8.0;
-        let w = (ui.available_width() - 2.0 * gap) / 3.0;
-        for row in PALETTES.chunks(3) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for &(palette, name) in row {
-                    let each = Look::of(&core_bot::store::Colors { palette, ..self.draft.colors });
-                    let on = self.draft.colors.palette == palette;
-                    let (cell, resp) = ui.allocate_exact_size(vec2(w, 92.0), Sense::click());
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
-                    let p = ui.painter();
-                    let round = CornerRadius::same(18);
-                    let fill = each.card[0];
-                    p.rect_filled(cell, round, if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
-                    p.rect_stroke(cell, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { ink_text() } else { look.pill_rim }), egui::StrokeKind::Inside);
-                    half_dial(p, pos2(cell.center().x, cell.top() + 46.0), 24.0, [each.sides[0].fill, each.sides[1].fill]);
-                    theme::text(p, pos2(cell.center().x, cell.top() + 70.0), Align2::CENTER_CENTER, name, bold(15.0), each.text);
-                    if resp.hovered() && !on {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() && !on {
-                        self.draft.colors.palette = palette;
-                        self.save();
-                    }
-                }
-            });
-            ui.add_space(gap);
-        }
-
-        // Custom, on its own: a small card in its colours beside the three
-        // pickers, so a change shows right where it's made.
+        self.style_pickers(ui, look, gap);
+        ui.add_space(20.0);
+        eyebrow(ui, &format!("LOOK FOR {}", style_name(self.draft.colors.shape).to_uppercase()));
+        para(ui, "Each style keeps its own colours and font.", ink_faint());
         ui.add_space(12.0);
-        eyebrow(ui, "CUSTOM");
-        let custom = Look::of(&core_bot::store::Colors { palette: Palette::Custom, ..self.draft.colors });
-        let on = self.draft.colors.palette == Palette::Custom;
-        let b = self.demo.board();
-        let pw = 132.0;
-        let ph = pw / board::aspect(&b);
-        let rows = 3.0 * 52.0 + 2.0 * gap;
-        let pad = 12.0;
-        let (block, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ph.max(rows) + 2.0 * pad), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, "Custom"));
-        let round = CornerRadius::same(20);
-        ui.painter().rect_filled(block, round, look.panel);
-        ui.painter().rect_stroke(block, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { ink_text() } else { look.pill_rim }), egui::StrokeKind::Inside);
-        if resp.hovered() && !on {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if !self.colours_beside {
+            self.colour_pickers(ui, look, gap);
+            ui.add_space(12.0);
         }
-        if resp.clicked() && !on {
-            self.draft.colors.palette = Palette::Custom;
-            self.save();
+        self.font_pickers(ui, look, gap);
+        if self.draft.colors.shape.themed() {
+            ui.add_space(12.0);
+            self.finish_pickers(ui, look, gap);
         }
-        let card = Rect::from_min_size(pos2(block.left() + pad, block.center().y - ph / 2.0), vec2(pw, ph));
-        let icons = self.draft.icons.clone();
-        self.custom_sample.show(ui, card, &b, &custom, &icons);
+        ui.add_space(12.0);
+        self.icon_pickers(ui, look, gap);
+        ui.add_space(20.0);
+        self.on_stream(ui);
+        ui.add_space(16.0);
+        para(ui, "Saved as you pick. The app's window takes the picked style's colours and font too.", ink_faint());
+    }
 
-        // Card, first side, second side: each a row with what it colours, then the picker.
-        let left = card.right() + pad;
-        let top = block.center().y - rows / 2.0;
+    /// The styles, by kind: tiles with the sample in each style's own look.
+    fn style_pickers(&mut self, ui: &mut Ui, look: &Look, gap: f32) {
+        let b = self.demo.board();
+        let icons = self.draft.icons.clone();
+        eyebrow(ui, "STYLE");
+        let w = (ui.available_width() - 2.0 * gap) / 3.0;
+        for (group, shapes) in STYLES {
+            ui.add_space(4.0);
+            para(ui, group, ink_faint());
+            ui.add_space(6.0);
+            for chunk in shapes.chunks(3) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for &(shape, name) in chunk {
+                        let i = core_bot::store::Shape::ALL.iter().position(|s| *s == shape).unwrap_or(0);
+                        let on = self.draft.colors.shape == shape;
+                        let (cell, resp) = pick_tile(ui, vec2(w, 132.0), name, on);
+                        let fill = look.panel;
+                        ui.painter().rect_filled(cell, CornerRadius::same(18), if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
+                        tile_outline(ui.painter(), cell, on, look);
+                        let each = Look::of(&Colors { shape, ..self.draft.colors });
+                        let card = fit(Rect::from_min_max(cell.min + vec2(14.0, 12.0), pos2(cell.max.x - 14.0, cell.max.y - 34.0)), board::shape_aspect(&b, &each));
+                        // Drawn in a child: in the row's own layout the card would take room
+                        // after the tile, an extra gap each.
+                        self.shape_samples[i].show(&mut ui.new_child(UiBuilder::new().max_rect(card).id_salt(("shape", i))), card, &b, &each, &icons);
+                        theme::text(ui.painter(), pos2(cell.center().x, cell.bottom() - 18.0), Align2::CENTER_CENTER, name, bold(14.0), look.dim);
+                        if resp.clicked() && !on {
+                            self.draft.colors.shape = shape;
+                            self.save();
+                        }
+                    }
+                });
+                ui.add_space(gap);
+            }
+        }
+    }
+
+    /// The picked style's colours as chips: its own first, the ready-made
+    /// palettes, then Custom, which opens a picker for the card and each side.
+    fn colour_pickers(&mut self, ui: &mut Ui, look: &Look, gap: f32) {
+        let shape = self.draft.colors.shape;
+        let themed = shape.themed();
+        let s = *self.draft.colors.look();
+        label_strong(ui, "Colours");
+        ui.add_space(8.0);
+        // Dial and Bar's own colours are Neutral's.
+        let shown: Vec<(Palette, &str)> = PALETTES.into_iter().filter(|(p, _)| !(themed && *p == Palette::Neutral)).chain([(Palette::Custom, "Custom")]).collect();
+        // Chips: each palette's card colour with its two sides as a dot.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            for &(palette, name) in &shown {
+                let mut each = Look::of(&Colors::with(shape, StyleLook { palette, ..s }));
+                if palette == Palette::Signature && !themed {
+                    let (card, ink, sides) = board::signature(shape);
+                    each.card[0] = card;
+                    each.text = ink;
+                    each.sides[0].fill = sides[0];
+                    each.sides[1].fill = sides[1];
+                }
+                let on = s.palette == palette;
+                let words = ui.painter().layout_no_wrap(name.into(), bold(14.0), each.text).size().x;
+                let (chip, resp) = ui.allocate_exact_size(vec2(12.0 + 20.0 + 8.0 + words + 14.0, 36.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
+                if resp.hovered() && !on {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let p = ui.painter();
+                let round = CornerRadius::same(18);
+                let fill = each.card[0];
+                p.rect_filled(chip, round, if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.08) } else { fill });
+                if on {
+                    p.rect_stroke(chip, round, egui::Stroke::new(2.0, ink_text()), egui::StrokeKind::Inside);
+                } else {
+                    p.rect_stroke(chip, round, egui::Stroke::new(1.0, wash(0.18)), egui::StrokeKind::Inside);
+                }
+                // The dot: first side on the left half, second on the right.
+                let c = pos2(chip.left() + 22.0, chip.center().y);
+                for (k, side) in each.sides.iter().enumerate() {
+                    let half = if k == 0 { Rect::from_min_max(pos2(c.x - 10.0, c.y - 10.0), pos2(c.x, c.y + 10.0)) } else { Rect::from_min_max(pos2(c.x, c.y - 10.0), pos2(c.x + 10.0, c.y + 10.0)) };
+                    p.with_clip_rect(half.intersect(p.clip_rect())).circle_filled(c, 10.0, side.fill);
+                }
+                theme::text(p, pos2(chip.left() + 40.0, chip.center().y), Align2::LEFT_CENTER, name, bold(14.0), each.text);
+                if resp.clicked() && !on {
+                    self.draft.colors.look_mut().palette = palette;
+                    self.save();
+                }
+            }
+        });
+
+        // Custom's pickers, once it's picked.
+        if s.palette == Palette::Custom {
+            ui.add_space(16.0);
+            self.custom_colours(ui, look, gap);
+        }
+    }
+
+    /// Custom's three colours, the card's and each side's, each a row with
+    /// what it colours and a picker. Picking one switches to Custom; the
+    /// preview shows it in the picked style.
+    fn custom_colours(&mut self, ui: &mut Ui, look: &Look, gap: f32) {
+        let shape = self.draft.colors.shape;
+        let s = *self.draft.colors.look();
+        let custom = Look::of(&Colors::with(shape, StyleLook { palette: Palette::Custom, ..s }));
+        para(ui, "The card, then each side.", ink_faint());
+        ui.add_space(8.0);
+        let w = ui.available_width();
+        let pad = 0.0;
+        let (block, _) = ui.allocate_exact_size(vec2(w, 3.0 * 52.0 + 2.0 * gap), Sense::hover());
+        let left = block.left();
+        let top = block.top();
+        let _ = pad;
         let mut changed = false;
         for k in 0..3 {
-            let cell = Rect::from_min_size(pos2(left, top + k as f32 * (52.0 + gap)), vec2(block.right() - pad - left, 52.0));
+            let cell = Rect::from_min_size(pos2(left, top + k as f32 * (52.0 + gap)), vec2(block.right() - left, 52.0));
             ui.painter().rect_filled(cell, CornerRadius::same(16), look.pill);
             let mark = pos2(cell.left() + 26.0, cell.center().y);
             if k == 0 {
@@ -1479,19 +1845,19 @@ impl App {
             ui.painter().rect_stroke(pick.expand(2.0), CornerRadius::same(16), egui::Stroke::new(2.0, wash(0.35)), egui::StrokeKind::Inside);
             let mut inner = ui.new_child(UiBuilder::new().max_rect(pick));
             inner.spacing_mut().interact_size = pick.size();
+            let l = self.draft.colors.look_mut();
             let (value, hint) = match k {
-                0 => (&mut self.draft.colors.card, "The card's colour. Very light colours are darkened so the words stay readable."),
-                1 => (&mut self.draft.colors.custom[0], "The first side's colour"),
-                _ => (&mut self.draft.colors.custom[1], "The second side's colour"),
+                0 => (&mut l.card, "The card's colour. Very light colours are darkened so the words stay readable."),
+                1 => (&mut l.custom[0], "The first side's colour"),
+                _ => (&mut l.custom[1], "The second side's colour"),
             };
             changed |= egui::color_picker::color_edit_button_srgb(&mut inner, value).on_hover_text(hint).changed();
         }
         if changed {
             // Picking a colour here means using Custom.
-            self.draft.colors.palette = Palette::Custom;
+            self.draft.colors.look_mut().palette = Palette::Custom;
             self.colors_changed = Some(ui.input(|i| i.time));
         }
-        ui.add_space(12.0);
         // Saved a moment after the last change, so a drag isn't a save a frame.
         if let Some(at) = self.colors_changed {
             let t = ui.input(|i| i.time);
@@ -1502,57 +1868,99 @@ impl App {
                 ui.ctx().request_repaint_after(Duration::from_secs_f64(0.3 - (t - at)));
             }
         }
-        // The card's font: small tiles, three to a row, each showing a
-        // number in its own font with its name under it.
-        ui.add_space(12.0);
-        eyebrow(ui, "FONT");
-        const FONTS: [(theme::Font, &str); 6] = [
-            (theme::Font::Classic, "Classic"),
-            (theme::Font::Bubbly, "Bubbly"),
-            (theme::Font::Chunky, "Chunky"),
-            (theme::Font::Arcade, "Arcade"),
-            (theme::Font::Wide, "Wide"),
-            (theme::Font::Esports, "Esports"),
-        ];
+    }
+
+    /// The picked style's font: its own first, then small tiles each showing
+    /// a number in that font with its name under it.
+    fn font_pickers(&mut self, ui: &mut Ui, look: &Look, gap: f32) {
+        let shape = self.draft.colors.shape;
+        let themed = shape.themed();
+        let current = self.draft.colors.look().font;
+        let own = if themed { theme::Font::Classic } else { board::own_font(shape) };
+        // The tote board writes everything in its lights' dots, so no font
+        // changes it: the tiles show greyed out and can't be picked.
+        let locked = shape == theme::CardShape::Tote;
+        label_strong(ui, "Font");
+        if locked {
+            ui.add_space(4.0);
+            para(ui, "The tote board's lights only have their dot font.", ink_faint());
+        }
+        ui.add_space(8.0);
+        // Dial and Bar's own font is Classic.
+        let shown: Vec<(Option<theme::Font>, &str)> = FONTS.into_iter().filter(|(f, _)| !(themed && *f == Some(theme::Font::Classic))).collect();
         let w = (ui.available_width() - 2.0 * gap) / 3.0;
-        for row in FONTS.chunks(3) {
+        ui.scope(|ui| {
+        if locked {
+            ui.disable();
+        }
+        for row in shown.chunks(3) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                for &(font, name) in row {
-                    let on = self.draft.colors.font == font;
-                    let (cell, resp) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
+                for &(pick, name) in row {
+                    let on = !locked && current == pick;
+                    let font = pick.unwrap_or(own);
+                    let (cell, resp) = pick_tile(ui, vec2(w, 84.0), name, on);
                     let p = ui.painter();
-                    let round = CornerRadius::same(18);
                     let fill = look.card[0];
-                    p.rect_filled(cell, round, if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
-                    p.rect_stroke(cell, round, egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { ink_text() } else { look.pill_rim }), egui::StrokeKind::Inside);
+                    p.rect_filled(cell, CornerRadius::same(18), if resp.hovered() && !on { theme::lerp_color(fill, TEXT, 0.06) } else { fill });
+                    tile_outline(p, cell, on, look);
                     // At most 28 px, smaller where a wide font needs it to fit inside the tile.
                     let wide = p.layout_no_wrap("29,650".into(), theme::card_font(font, 28.0), look.text).size().x;
                     let size = 28.0 * ((cell.width() - 28.0) / wide).min(1.0);
                     theme::text(p, pos2(cell.center().x, cell.top() + 34.0), Align2::CENTER_CENTER, "29,650", theme::card_font(font, size), look.text);
                     theme::text(p, pos2(cell.center().x, cell.top() + 64.0), Align2::CENTER_CENTER, name, bold(14.0), look.dim);
-                    if resp.hovered() && !on {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() && !on {
-                        self.draft.colors.font = font;
+                    if resp.clicked() && !on && !locked {
+                        self.draft.colors.look_mut().font = pick;
                         self.save();
                     }
                 }
             });
             ui.add_space(gap);
         }
-        ui.add_space(4.0);
-        para(ui, "Saved as you pick. The app and the stream overlay both use these.", ink_faint());
+        });
+    }
+
+    /// Dial and Bar's finish: tiles on both sides' colours, so Glass shows
+    /// what it lets through.
+    fn finish_pickers(&mut self, ui: &mut Ui, look: &Look, gap: f32) {
+        const FINISHES: [(theme::Finish, &str); 3] = [(theme::Finish::Solid, "Solid"), (theme::Finish::Glass, "Glass"), (theme::Finish::Cute, "Cute")];
+        let b = self.demo.board();
+        let icons = self.draft.icons.clone();
+        label_strong(ui, "Finish");
+        ui.add_space(8.0);
+        let w = (ui.available_width() - 2.0 * gap) / 3.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (i, &(finish, name)) in FINISHES.iter().enumerate() {
+                let on = self.draft.colors.look().finish == finish;
+                let (cell, resp) = pick_tile(ui, vec2(w, 132.0), name, on);
+                let p = ui.painter();
+                let round = CornerRadius::same(18);
+                let dim = |c: Color32| theme::lerp_color(c, Color32::BLACK, if resp.hovered() && !on { 0.35 } else { 0.45 });
+                for (k, side) in look.sides.iter().enumerate() {
+                    let half = if k == 0 { Rect::from_min_max(cell.min, pos2(cell.center().x, cell.max.y)) } else { Rect::from_min_max(pos2(cell.center().x, cell.min.y), cell.max) };
+                    p.with_clip_rect(half.intersect(p.clip_rect())).rect_filled(cell, round, dim(side.fill));
+                }
+                tile_outline(p, cell, on, look);
+                let each = Look { finish, ..*look };
+                let card = fit(Rect::from_min_max(cell.min + vec2(12.0, 10.0), pos2(cell.max.x - 12.0, cell.max.y - 34.0)), board::shape_aspect(&b, &each));
+                self.finish_samples[i].show(&mut ui.new_child(UiBuilder::new().max_rect(card).id_salt(("finish", i))), card, &b, &each, &icons);
+                theme::text(ui.painter(), pos2(cell.center().x, cell.bottom() - 18.0), Align2::CENTER_CENTER, name, bold(14.0), TEXT);
+                if resp.clicked() && !on {
+                    self.draft.colors.look_mut().finish = finish;
+                    self.save();
+                }
+            }
+        });
+        ui.add_space(gap);
     }
 
     /// Icons: each changeable one in a box. Click a box and press Win + . for
     /// the Windows emoji panel; an empty box shows (and keeps) the default.
-    fn icons_section(&mut self, ui: &mut Ui, look: &Look) {
-        self.preview(ui, look);
+    fn icon_pickers(&mut self, ui: &mut Ui, look: &Look, gap: f32) {
+        label_strong(ui, "Icons");
+        ui.add_space(8.0);
         let cols = 4;
-        let gap = 8.0;
         let w = (ui.available_width() - gap * (cols - 1) as f32) / cols as f32;
         let mut changed = false;
         for row in Slot::ALL.chunks(cols) {
@@ -1604,7 +2012,41 @@ impl App {
                 self.save();
             }
         }
-        para(ui, "Click a box, then press Win + . to pick any emoji. Clear a box to get its default back. Saved as you pick.", ink_faint());
+        para(ui, "Every style uses these. Click a box, then press Win + . to pick any emoji; clear it to get the default back.", ink_faint());
+    }
+
+    /// When the overlay shows, and a sample on it for placing it in OBS.
+    fn on_stream(&mut self, ui: &mut Ui) {
+        eyebrow(ui, "ON STREAM");
+        let mut hide = self.draft.overlay_hide;
+        if toggle_row(ui, "Hide during the game", &mut hide) {
+            self.draft.overlay_hide = hide;
+            self.save();
+        }
+        if hide {
+            ui.add_space(4.0);
+            label_strong(ui, "Result stays up for");
+            ui.add_space(8.0);
+            const HOLDS: [(u32, &str); 3] = [(10, "10s"), (30, "30s"), (60, "1m")];
+            let sel = HOLDS.iter().position(|(s, _)| *s == self.draft.overlay_hold_secs);
+            let labels: Vec<&str> = HOLDS.iter().map(|(_, l)| *l).collect();
+            if let Some(i) = segments(ui, "overlay hold", &labels, sel) {
+                self.draft.overlay_hold_secs = HOLDS[i].0;
+                self.save();
+            }
+            ui.add_space(4.0);
+            para(ui, "The card comes in when a prediction opens and goes 5 seconds after it locks. It comes back with the result, then goes until the next one.", ink_faint());
+        } else {
+            para(ui, "The card stays on stream all the time, between predictions too.", ink_faint());
+        }
+        ui.add_space(12.0);
+        let text = if self.overlay_sample { "Stop the overlay sample" } else { "Show a sample on the overlay" };
+        if pill(ui, text, None, Kind::Quiet, true, true).on_hover_text("Opens the overlay with a moving sample card, to place it in OBS. It stops by itself when a prediction opens.").clicked() {
+            self.overlay_sample = !self.overlay_sample;
+            if self.overlay_sample {
+                self.overlay = true;
+            }
+        }
     }
 
     fn bet_page(&mut self, ui: &mut Ui, snap: &Snapshot) {
@@ -1724,8 +2166,13 @@ impl App {
     fn overlay_window(&mut self, ctx: &egui::Context, snap: &Snapshot, look: &Look) {
         if !self.overlay {
             self.overlay_sample = false;
+            self.overlay_shape = None;
             return;
         }
+        // Its size at 100%, in its shape; resized when the shape changes.
+        let natural = board::natural_size(look.shape);
+        let reshape = self.overlay_shape.is_some_and(|was| was != look.shape);
+        self.overlay_shape = Some(look.shape);
         let real = overlay_board_of(snap);
         if real.as_ref().is_some_and(|b| b.phase != Phase::Idle) {
             self.overlay_sample = false;
@@ -1738,7 +2185,8 @@ impl App {
             real
         };
         let icons = self.icons(snap);
-        let (board, chroma, open) = (&mut self.overlay_board, &mut self.chroma, &mut self.overlay);
+        let (hide, hold) = (self.draft.overlay_hide, f64::from(self.draft.overlay_hold_secs));
+        let (board, presence, chroma, open) = (&mut self.overlay_board, &mut self.overlay_presence, &mut self.chroma, &mut self.overlay);
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("prediction-overlay"),
             egui::ViewportBuilder::default()
@@ -1747,9 +2195,12 @@ impl App {
                 // See-through around the card, for OBS's Game Capture with
                 // Allow Transparency.
                 .with_transparent(true)
-                .with_inner_size([388.0, 506.0])
-                .with_min_inner_size([194.0, 253.0]),
+                .with_inner_size(natural)
+                .with_min_inner_size([160.0, 60.0]),
             |ui, _class| {
+                if reshape {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(natural));
+                }
                 if ui.input(|i| i.viewport().close_requested()) {
                     *open = false;
                 }
@@ -1761,10 +2212,29 @@ impl App {
                 }
                 let fill = if *chroma { Color32::from_rgb(0, 255, 0) } else { Color32::TRANSPARENT };
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
-                    // Nothing for chat to bet on: nothing on stream.
+                    // Nothing for chat to bet on: nothing on stream. While the
+                    // window is the one selected (just opened, or clicked), a
+                    // note says why it's empty; it goes when you click away.
+                    if b.is_none() && ui.input(|i| i.viewport().focused.unwrap_or(false)) {
+                        let r = ui.max_rect().shrink(6.0);
+                        ui.painter().rect_filled(r, CornerRadius::same(12), Color32::from_black_alpha(215));
+                        let note = "Prediction overlay\nEmpty until a prediction opens. Add this window to OBS; this note hides when you click away.";
+                        let galley = ui.painter().layout(note.into(), body(13.0), TEXT, r.width() - 20.0);
+                        let at = r.center() - galley.size() / 2.0;
+                        ui.painter().galley(at, galley, TEXT);
+                    }
                     if let Some(b) = &b {
                         let rect = ui.max_rect();
-                        board.show(ui, rect, b, look, &icons);
+                        // Hidden during the game, if the streamer wants: still
+                        // drawn, unseen, so the result's wipe plays on its return.
+                        let now = ui.input(|i| i.time);
+                        let reveal = presence.update(&b.phase, now, hide, hold);
+                        if reveal.moving() {
+                            ui.ctx().request_repaint();
+                        } else if let Some(next) = reveal.next {
+                            ui.ctx().request_repaint_after(Duration::from_secs_f64(next));
+                        }
+                        board.show_coming(ui, rect, b, look, &icons, Some(reveal));
                     }
                 });
             },
@@ -1894,22 +2364,14 @@ fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, tint: Color32)
 /// The scoreboard's place for `b`: `scale` of the full width, at the card's
 /// shape for that state.
 fn card_rect(ui: &mut Ui, scale: f32, b: &Board) -> Rect {
-    let w = ui.available_width() * scale;
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), w / board::aspect(b)), Sense::hover());
-    Rect::from_center_size(row.center(), vec2(w, row.height()))
+    card_rect_at(ui, scale, board::aspect(b))
 }
 
-/// Two colours as a half disc, first on the left: a palette's tiny dial.
-fn half_dial(p: &egui::Painter, c: egui::Pos2, r: f32, colors: [Color32; 2]) {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    for (k, (a0, a1)) in [(PI, FRAC_PI_2), (FRAC_PI_2, 0.0)].into_iter().enumerate() {
-        let mut pts = vec![c];
-        for i in 0..=12 {
-            let a = a0 + (a1 - a0) * i as f32 / 12.0;
-            pts.push(pos2(c.x + r * a.cos(), c.y - r * a.sin()));
-        }
-        p.add(egui::Shape::convex_polygon(pts, colors[k], egui::Stroke::NONE));
-    }
+/// A row for a card `scale` of the column wide, `aspect` wide over tall.
+fn card_rect_at(ui: &mut Ui, scale: f32, aspect: f32) -> Rect {
+    let w = ui.available_width() * scale;
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), w / aspect), Sense::hover());
+    Rect::from_center_size(row.center(), vec2(w, row.height()))
 }
 
 /// A Lucide outline or a Twemoji picture.
@@ -2197,4 +2659,111 @@ fn stepper(ui: &mut Ui, n: u8, unit: &str) -> Option<u8> {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     theme::text(ui.painter(), r.center(), Align2::CENTER_CENTER, unit, body(M), ink_faint());
     next
+}
+
+// ------------------------------------------------------ overlay pickers ---
+
+/// The Overlay page's pinned sample, with its moment buttons under it.
+const PREVIEW_H: f32 = 228.0;
+
+/// From this wide, pages sit side by side: Settings' sidebar, Home's two columns.
+const WIDE: f32 = 760.0;
+/// The window's size when it opens, and the smallest it goes: wide enough
+/// for Settings' sidebar, its pickers and the overlay preview side by side
+/// (236 + 420 + 344), and tall enough for Home's card and controls unscrolled.
+pub const START_SIZE: [f32; 2] = [1100.0, 760.0];
+pub const MIN_SIZE: [f32; 2] = [1000.0, 720.0];
+const SIDEBAR_W: f32 = 236.0;
+/// A single page's column in a wide window, and Settings' page at most.
+const COLUMN: f32 = 480.0;
+/// Home's left column: the card at the size it has in a narrow window.
+const HOME_W: f32 = 400.0;
+const PAGE_W: f32 = 520.0;
+
+/// One page in Settings' sidebar: its emoji and name, lit when open.
+fn nav_row(ui: &mut Ui, section: Section, on: bool) -> Response {
+    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, section.title()));
+    let round = CornerRadius::same(12);
+    if on {
+        // A wash of the window's own colour, so the words read on every palette.
+        ui.painter().rect_filled(row, round, wash(0.12));
+        ui.painter().rect_stroke(row, round, egui::Stroke::new(1.0, wash(0.18)), egui::StrokeKind::Inside);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(row, round, wash(0.06));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    crate::emoji::paint_text(ui, section.emoji(), pos2(row.left() + 22.0, row.center().y), 20.0, false);
+    theme::text(ui.painter(), pos2(row.left() + 44.0, row.center().y), Align2::LEFT_CENTER, section.title(), bold(15.0), if on { ink_text() } else { ink_dim() });
+    ui.add_space(2.0);
+    resp
+}
+
+/// The overlay's styles, by kind.
+const STYLES: [(&str, &[(theme::CardShape, &str)]); 3] = [
+    ("Simple", &[(theme::CardShape::Dial, "Dial"), (theme::CardShape::Bar, "Bar")]),
+    ("Playful", &[(theme::CardShape::Tug, "Tug of war"), (theme::CardShape::Keys, "Keycaps"), (theme::CardShape::Chat, "Chat bubbles")]),
+    (
+        "Broadcast",
+        &[
+            (theme::CardShape::Scorebug, "Scorebug"),
+            (theme::CardShape::Tape, "Tale of the tape"),
+            (theme::CardShape::Tower, "Timing tower"),
+            (theme::CardShape::Tote, "Tote board"),
+            (theme::CardShape::Odds, "Odds board"),
+            (theme::CardShape::Momentum, "Momentum"),
+        ],
+    ),
+];
+
+const PALETTES: [(Palette, &str); 7] = [
+    (Palette::Signature, "Style's own"),
+    (Palette::Neutral, "Neutral"),
+    (Palette::Pastel, "Pastel"),
+    (Palette::Bubblegum, "Bubblegum"),
+    (Palette::Monochrome, "Monochrome"),
+    (Palette::Redline, "Redline"),
+    (Palette::Navy, "Navy"),
+];
+
+const FONTS: [(Option<theme::Font>, &str); 7] = [
+    (None, "Style's own"),
+    (Some(theme::Font::Classic), "Classic"),
+    (Some(theme::Font::Bubbly), "Bubbly"),
+    (Some(theme::Font::Chunky), "Chunky"),
+    (Some(theme::Font::Arcade), "Arcade"),
+    (Some(theme::Font::Wide), "Wide"),
+    (Some(theme::Font::Esports), "Esports"),
+];
+
+fn style_name(shape: theme::CardShape) -> &'static str {
+    STYLES.iter().flat_map(|(_, s)| s.iter()).find(|(s, _)| *s == shape).map_or("Dial", |(_, n)| n)
+}
+
+fn palette_name(palette: Palette) -> &'static str {
+    if palette == Palette::Custom {
+        return "Custom";
+    }
+    PALETTES.iter().find(|(p, _)| *p == palette).map_or("Custom", |(_, n)| n)
+}
+
+/// A clickable picker tile of `size`.
+fn pick_tile(ui: &mut Ui, size: Vec2, name: &str, on: bool) -> (Rect, Response) {
+    let (cell, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
+    if resp.hovered() && !on && ui.is_enabled() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    (cell, resp)
+}
+
+/// A picker tile's edge: bright and thicker when it's the one picked.
+fn tile_outline(p: &egui::Painter, cell: Rect, on: bool, look: &Look) {
+    p.rect_stroke(cell, CornerRadius::same(18), egui::Stroke::new(if on { 3.0 } else { 2.0 }, if on { ink_text() } else { look.pill_rim }), egui::StrokeKind::Inside);
+}
+
+/// The biggest rect of width over height `aspect` centred in `room`.
+fn fit(room: Rect, aspect: f32) -> Rect {
+    let size = if room.width() / room.height() > aspect { vec2(room.height() * aspect, room.height()) } else { vec2(room.width(), room.width() / aspect) };
+    Rect::from_center_size(room.center(), size)
 }

@@ -195,6 +195,9 @@ pub enum CancelReason {
     /// On app restart we found a stale open prediction we cannot map to a live
     /// game; cancel it so chat's points are refunded rather than stuck.
     StaleReconcile,
+    /// Betting closed with too few predictors, or with everyone on one side,
+    /// and the streamer turned on "Refund if chat is quiet".
+    Quiet,
 }
 
 /// What the machine wants the backend to do. The machine emits intents; it

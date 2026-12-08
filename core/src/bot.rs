@@ -35,6 +35,16 @@ pub fn prune_history(history: &mut Vec<HistoryEntry>, now_ms: u64) {
 /// How often to refresh the bet totals while viewers can still bet, and after.
 const TOTALS_LIVE_SECS: f64 = 3.0;
 const TOTALS_LOCKED_SECS: f64 = 30.0;
+/// Twitch locks betting when the window ends; totals read this long after
+/// that are final.
+const LOCK_SETTLE_SECS: f64 = 5.0;
+
+/// Too quiet to keep: fewer than `min` people predicted, or nobody picked one
+/// of the two answers.
+pub fn is_quiet(totals: &[OutcomeTotal], min: u32) -> bool {
+    let people: u64 = totals.iter().map(|o| o.users).sum();
+    totals.len() < 2 || totals.iter().any(|o| o.users == 0) || people < u64::from(min)
+}
 
 // ------------------------------------------------------------ League API ---
 
@@ -228,6 +238,7 @@ fn refund_words(reason: CancelReason) -> (&'static str, &'static str) {
         CancelReason::StaleReconcile => ("The app was closed while that game ended.", "App was closed"),
         CancelReason::Aram | CancelReason::Custom => ("This game mode is turned off in Settings.", "Mode off"),
         CancelReason::Timeout => ("The game result couldn't be read.", "No result"),
+        CancelReason::Quiet => ("Chat was quiet, so it was refunded.", "Quiet chat"),
     }
 }
 
@@ -296,6 +307,10 @@ pub struct Bot<L: League, P: PredictionApi> {
     /// Latest bet totals for the open prediction: (prediction id, totals).
     totals: Option<(String, Vec<OutcomeTotal>)>,
     totals_at: f64,
+    /// When the totals were last read successfully.
+    totals_ok_at: f64,
+    /// The prediction already checked for a quiet chat.
+    quiet_checked: Option<String>,
     /// Final totals of the prediction that just ended, for the result screen.
     ended_totals: Option<Vec<OutcomeTotal>>,
     /// Win share over time for the open prediction, then for the one that just ended.
@@ -347,6 +362,8 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
             shown_until: 0.0,
             totals: None,
             totals_at: f64::NEG_INFINITY,
+            totals_ok_at: f64::NEG_INFINITY,
+            quiet_checked: None,
             ended_totals: None,
             series: Vec::new(),
             ended_series: Vec::new(),
@@ -414,6 +431,45 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
         }
         self.flush_pending().await;
         self.refresh_totals(now).await;
+        self.check_quiet(now).await;
+    }
+
+    /// Whether this prediction still needs its quiet-chat check.
+    fn quiet_due(&self) -> bool {
+        self.settings.quiet_cancel
+            && self.data.open.as_ref().is_some_and(|o| self.quiet_checked.as_deref() != Some(o.id.as_str()))
+    }
+
+    /// Once betting has locked, refund the prediction if chat was too quiet.
+    /// Only on final totals read after the lock; if Twitch can't be read, the
+    /// prediction stays and plays out as normal.
+    async fn check_quiet(&mut self, now: f64) {
+        if !self.quiet_due() {
+            return;
+        }
+        let Some(open) = &self.data.open else { return };
+        let settled = open.opened_at + open.window_secs as f64 + LOCK_SETTLE_SECS;
+        if now < settled || self.totals_ok_at < settled {
+            return;
+        }
+        let id = open.id.clone();
+        self.quiet_checked = Some(id.clone());
+        let Some(t) = self.totals_for(&id) else { return };
+        if !is_quiet(&t, self.settings.quiet_min) {
+            return;
+        }
+        let people: u64 = t.iter().map(|o| o.users).sum();
+        crate::log!("[bot] chat was quiet ({people} predicted); refunding");
+        if self.machine.on_quiet_cancel().is_none() {
+            return;
+        }
+        let Some(open) = self.data.open.take() else { return };
+        let (_, note) = refund_words(CancelReason::Quiet);
+        self.queue_end(open, JobKind::Cancel { reason: "Quiet".into() }, "refund", Some(note), now);
+        // No result card: the overlay just goes back to waiting for the next
+        // game, so a quiet chat isn't put on show.
+        self.show(Shown::Skipped("Chat was quiet, so that prediction was refunded.".into()), now, 5400.0);
+        self.flush_pending().await;
     }
 
     /// Ask Twitch how chat is betting. Purely informational: a failure here
@@ -421,7 +477,9 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
     async fn refresh_totals(&mut self, now: f64) {
         let Some(open) = &self.data.open else { return };
         let betting = now < open.opened_at + open.window_secs as f64 + 5.0;
-        let every = if betting { TOTALS_LIVE_SECS } else { TOTALS_LOCKED_SECS };
+        // The quiet-chat check needs the final totals soon after the lock.
+        let fast = betting || (self.quiet_due() && self.totals_ok_at < open.opened_at + open.window_secs as f64 + LOCK_SETTLE_SECS);
+        let every = if fast { TOTALS_LIVE_SECS } else { TOTALS_LOCKED_SECS };
         if now - self.totals_at < every || !self.twitch_ready() {
             return;
         }
@@ -442,6 +500,7 @@ impl<L: League, P: PredictionApi> Bot<L, P> {
                     }
                 }
                 self.totals = Some((id, t));
+                self.totals_ok_at = now;
             }
             Ok(_) => {}
             Err(e) => {
@@ -842,6 +901,8 @@ mod tests {
         calls: Vec<String>,
         fail_next: Option<HelixError>,
         n: u32,
+        /// People on [Win, Lose]; unset means a busy chat (15 and 9).
+        users: Option<[u64; 2]>,
     }
 
     #[derive(Clone, Default)]
@@ -856,6 +917,9 @@ mod tests {
         }
         fn calls(&self) -> Vec<String> {
             self.0.lock().unwrap().calls.clone()
+        }
+        fn set_users(&self, users: [u64; 2]) {
+            self.0.lock().unwrap().users = Some(users);
         }
         fn fail_next(&self, status: u16, msg: &str) {
             self.0.lock().unwrap().fail_next = Some(HelixError { status, message: msg.into() });
@@ -889,9 +953,13 @@ mod tests {
         }
         // Not recorded in `calls`: it's read-only and runs every few ticks.
         async fn totals(&mut self, _id: &str) -> Result<Vec<OutcomeTotal>, HelixError> {
+            let ([win, lose], [wp, lp]) = match self.0.lock().unwrap().users {
+                Some(u) => (u, [u[0] * 100, u[1] * 100]),
+                None => ([15, 9], [14200, 8700]),
+            };
             Ok(vec![
-                OutcomeTotal { title: "Win".into(), users: 15, points: 14200 },
-                OutcomeTotal { title: "Lose".into(), users: 9, points: 8700 },
+                OutcomeTotal { title: "Win".into(), users: win, points: wp },
+                OutcomeTotal { title: "Lose".into(), users: lose, points: lp },
             ])
         }
     }
@@ -1020,6 +1088,83 @@ mod tests {
         assert_eq!(v.outcomes.map(|o| o.len()), Some(2));
         let h = &w.saved().history[0];
         assert_eq!((h.viewers, h.points), (Some(24), Some(22900)));
+    }
+
+    // --- refund if chat is quiet ----------------------------------------
+
+    fn quiet_world(users: [u64; 2], min: u32) -> World {
+        let mut w = World::new();
+        w.bot.settings.quiet_cancel = true;
+        w.bot.settings.quiet_min = min;
+        w.tw.set_users(users);
+        w
+    }
+
+    #[test]
+    fn quiet_means_too_few_people_or_an_empty_side() {
+        let t = |win, lose| vec![
+            OutcomeTotal { title: "Win".into(), users: win, points: 0 },
+            OutcomeTotal { title: "Lose".into(), users: lose, points: 0 },
+        ];
+        assert!(is_quiet(&t(0, 0), 1));
+        assert!(is_quiet(&t(5, 0), 2));
+        assert!(is_quiet(&t(0, 5), 2));
+        assert!(is_quiet(&t(1, 1), 3));
+        assert!(!is_quiet(&t(1, 1), 2));
+        assert!(!is_quiet(&t(15, 9), 10));
+        assert!(is_quiet(&[], 1));
+    }
+
+    #[tokio::test]
+    async fn one_sided_chat_is_refunded_once_betting_locks_and_shows_no_result() {
+        let mut w = quiet_world([4, 0], 2);
+        w.go("ChampSelect").await;
+        w.step(Some("InProgress"), 200.0).await; // still open: keep it
+        assert_eq!(w.tw.calls(), vec![CREATE_P1]);
+        w.step(None, 110.0).await; // past the lock: final totals, then refund
+        assert_eq!(w.tw.calls(), vec![CREATE_P1, "cancel p1"]);
+        let saved = w.saved();
+        assert!(saved.open.is_none() && saved.pending.is_empty());
+        assert_eq!((saved.history[0].result.as_str(), saved.history[0].note.as_deref()), ("refund", Some("Quiet chat")));
+        // The overlay maps "skipped" to its waiting card: no REFUNDED on stream.
+        assert_eq!(w.bot.view(w.now).state, "skipped");
+        // The game plays out with nothing left to resolve.
+        w.eog(won(false));
+        w.go("EndOfGame").await;
+        w.go("None").await;
+        assert_eq!(w.tw.calls().len(), 2);
+        // The next game opens a prediction as normal.
+        w.go("ChampSelect").await;
+        assert_eq!(w.tw.calls()[2], "create p2 Will I win? 300");
+    }
+
+    #[tokio::test]
+    async fn too_few_predictors_is_refunded() {
+        let mut w = quiet_world([1, 1], 3);
+        w.go("ChampSelect").await;
+        w.step(Some("InProgress"), 310.0).await;
+        assert_eq!(w.tw.calls(), vec![CREATE_P1, "cancel p1"]);
+    }
+
+    #[tokio::test]
+    async fn busy_chat_keeps_its_prediction() {
+        let mut w = quiet_world([15, 9], 10);
+        w.go("ChampSelect").await;
+        w.step(Some("InProgress"), 310.0).await;
+        w.step(None, 60.0).await;
+        assert_eq!(w.tw.calls(), vec![CREATE_P1]);
+        w.eog(won(false));
+        w.go("EndOfGame").await;
+        assert_eq!(w.tw.calls()[1], "resolve p1 p1-win");
+    }
+
+    #[tokio::test]
+    async fn quiet_refund_is_off_by_default() {
+        let mut w = World::new();
+        w.tw.set_users([0, 0]);
+        w.go("ChampSelect").await;
+        w.step(Some("InProgress"), 310.0).await;
+        assert_eq!(w.tw.calls(), vec![CREATE_P1]);
     }
 
     #[tokio::test]

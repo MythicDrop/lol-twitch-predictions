@@ -5,11 +5,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod board;
+#[cfg(test)]
+mod concepts;
 mod emoji;
 mod screens;
 mod theme;
-mod update;
 mod tray;
+mod update;
 mod when;
 
 use core_bot::app::{self, Action, Changed, Core, Shared, Snapshot};
@@ -108,7 +110,8 @@ fn main() -> eframe::Result {
     let shared: Shared = Arc::new(tokio::sync::Mutex::new(core));
     let dirty = Arc::new(AtomicBool::new(true));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Action>();
-    let bridge = Bridge { shared: shared.clone(), dirty: dirty.clone(), show, ctx: ctx_slot, actions: tx, updates };
+    let bridge = Bridge { shared: shared.clone(), dirty: dirty.clone(), show, ctx: ctx_slot, actions: tx, updates,
+    };
     bridge.updates.start(bridge.ctx.clone());
 
     // The bot runs on its own small runtime; the window never waits on it.
@@ -147,9 +150,17 @@ fn main() -> eframe::Result {
             viewport: egui::ViewportBuilder::default()
                 .with_title("Mythic Guess")
                 .with_icon(tray::window_icon())
-                .with_inner_size([420.0, 720.0])
-                .with_min_inner_size([360.0, 520.0])
-                .with_decorations(!fastframe_titlebar::enabled()),
+                // Wide, for Settings' sidebar and Home's two columns; never
+                // smaller than they fit in (screens::MIN_SIZE).
+                .with_inner_size(screens::START_SIZE)
+                .with_min_inner_size(screens::MIN_SIZE)
+                .with_decorations(!fastframe_titlebar::enabled())
+                // eframe's OpenGL picks one pixel format for every window, with
+                // an alpha channel only when the main window asks for one
+                // (glow_integration.rs, `with_transparency`). Without it the
+                // stream overlay draws black where it should be see-through.
+                // The main window still paints its own background everywhere.
+                .with_transparent(true),
             ..Default::default()
         },
         || {
@@ -178,7 +189,9 @@ fn main() -> eframe::Result {
 /// https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-setdefaultdlldirectories
 #[cfg(windows)]
 fn load_dlls_from_system32_only() {
-    use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
     // SAFETY: takes a flag and changes this process's DLL search path only.
     // A failure leaves Windows' default search order.
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
@@ -189,4 +202,124 @@ fn load_dlls_from_system32_only() {}
 
 fn install<I: fastframe_icons::IconSet>(ctx: &egui::Context) {
     fastframe_icons::install::<I>(ctx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Settings window on the Overlay page, from a throwaway data
+    /// folder (never the streamer's), to look at: cargo test --release
+    /// overlay_page -- --ignored. PREVIEW_SETTINGS is settings.json text.
+    #[test]
+    #[ignore]
+    fn overlay_page() {
+        let dir = std::env::temp_dir().join(format!("mg-overlay-page-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let settings =
+            std::env::var("PREVIEW_SETTINGS").unwrap_or_else(|_| r#"{"onboarded":true}"#.into());
+        std::fs::write(dir.join("settings.json"), settings).expect("settings");
+        let shared: Shared = Arc::new(tokio::sync::Mutex::new(Core::load(dir)));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel::<Action>();
+        let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
+        let bridge = Bridge {
+            shared,
+            dirty: Arc::new(AtomicBool::new(true)),
+            show: Arc::new(AtomicBool::new(false)),
+            ctx: ctx_slot,
+            actions: tx,
+            updates: update::Updates::default(),
+        };
+        // PREVIEW_OUT=path.png saves the window once it has settled, then closes it;
+        // PREVIEW_HEIGHT makes it tall enough to see the whole page.
+        let out = std::env::var("PREVIEW_OUT").ok();
+        let height: f32 = std::env::var("PREVIEW_HEIGHT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(720.0);
+        let width: f32 = std::env::var("PREVIEW_WIDTH")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(screens::START_SIZE[0]);
+        // PREVIEW_PAGE=home or about opens there instead.
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_title("MG overlay page")
+                .with_inner_size([width, height]),
+            event_loop_builder: Some(Box::new(|e| {
+                use winit::platform::windows::EventLoopBuilderExtWindows;
+                e.with_any_thread(true);
+            })),
+            ..Default::default()
+        };
+        eframe::run_native(
+            "MG overlay page",
+            options,
+            Box::new(move |cc| {
+                egui_extras::install_image_loaders(&cc.egui_ctx);
+                install::<Icon>(&cc.egui_ctx);
+                cc.egui_ctx.set_fonts(theme::fonts());
+                theme::style(&cc.egui_ctx);
+                *bridge.ctx.lock().expect("ctx slot") = Some(cc.egui_ctx.clone());
+                let start = screens::Start::take(&Mutex::new(None));
+                let app = screens::App::new(bridge, start);
+                let app = match std::env::var("PREVIEW_PAGE").as_deref() {
+                    Ok("home") => app,
+                    Ok("home-overlay") => app.with_overlay_open(),
+                    Ok("about") => app.on_about_page(),
+                    _ => app.on_overlay_page(),
+                };
+                Ok(Box::new(Shot {
+                    app,
+                    out,
+                    frames: 0,
+                }))
+            }),
+        )
+        .expect("window");
+    }
+
+    struct Shot {
+        app: screens::App,
+        out: Option<String>,
+        frames: u32,
+    }
+
+    impl eframe::App for Shot {
+        fn clear_color(&self, v: &egui::Visuals) -> [f32; 4] {
+            self.app.clear_color(v)
+        }
+        fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+            self.app.logic(ctx, frame);
+        }
+        fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+            self.app.ui(ui, frame);
+            let Some(out) = self.out.clone() else { return };
+            let ctx = ui.ctx().clone();
+            self.frames += 1;
+            ctx.request_repaint();
+            if self.frames == 120 {
+                ctx.request_screenshot(move |img| {
+                    let file = std::fs::File::create(&out).expect("create png");
+                    let mut enc = png::Encoder::new(
+                        std::io::BufWriter::new(file),
+                        img.size[0] as u32,
+                        img.size[1] as u32,
+                    );
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    let data: Vec<u8> = img
+                        .pixels
+                        .iter()
+                        .flat_map(|c| c.to_srgba_unmultiplied())
+                        .collect();
+                    enc.write_header().unwrap().write_image_data(&data).unwrap();
+                });
+            }
+            // The app hides to the tray on close, so the test ends the process.
+            if self.frames == 140 {
+                std::process::exit(0);
+            }
+        }
+    }
 }

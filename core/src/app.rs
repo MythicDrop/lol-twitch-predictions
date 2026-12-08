@@ -215,6 +215,10 @@ pub async fn perform(shared: &Shared, changed: &Changed, action: Action) {
                 notify: next.notify,
                 labels: next.labels,
                 auto_update: next.auto_update,
+                overlay_hide: next.overlay_hide,
+                overlay_hold_secs: next.overlay_hold_secs,
+                quiet_cancel: next.quiet_cancel,
+                quiet_min: next.quiet_min,
                 ..c.bot.settings.clone()
             };
             c.bot.settings = s.sanitized();
@@ -403,7 +407,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let shared: Shared = Arc::new(Mutex::new(Core::load(dir.clone())));
         let changed: Changed = Arc::new(|| {});
-        let colors = crate::store::Colors { palette: crate::store::Palette::Custom, custom: [[255, 170, 40], [60, 200, 255]], card: [10, 40, 30], font: crate::store::Font::Classic };
+        let mut colors = crate::store::Colors { shape: crate::store::Shape::Bar, ..Default::default() };
+        *colors.look_mut() = crate::store::StyleLook { palette: crate::store::Palette::Custom, custom: [[255, 170, 40], [60, 200, 255]], card: [10, 40, 30], ..Default::default() };
         let icons = crate::store::Icons { win: "🦀".into(), ..Default::default() };
         let next = AppSettings { colors, icons: icons.clone(), ..AppSettings::default() };
 
