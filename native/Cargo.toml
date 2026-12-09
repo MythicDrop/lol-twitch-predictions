@@ -1,6 +1,6 @@
 [package]
 name = "auto-predictions"
-version = "0.6.4"
+version = "0.6.5"
 description = "Automatic Twitch Channel Points predictions for League of Legends streams"
 license-file = "../LICENSE"
 edition = "2024"
@@ -33,14 +33,14 @@ png = "0.18"
 # core uses.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Draws the app icon from Windows' own emoji font, the way egui draws colour
-# emoji; the versions and features egui's epaint already uses.
-skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
-vello_cpu = { version = "0.2.0", default-features = false, features = ["std", "u8_pipeline", "f32_pipeline"] }
 fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0", features = ["reqwest"] }
 # The updater's HTTP client: the same reqwest 0.12 and TLS as core, blocking
 # because the updater runs on its own thread.
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+
+[build-dependencies]
+# Puts assets/app.ico into the exe (build.rs).
+winresource = "0.1"
 
 [dev-dependencies]
 # Only for the `gallery` test: lets its window run off the main thread.
@@ -49,7 +49,9 @@ winit = "0.30"
 [target.'cfg(windows)'.dependencies]
 # SetDefaultDllDirectories, so DLLs loaded at runtime come only from System32;
 # and the local time zone, for the dates in Recent games.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Time"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
+# The window's handle, for the taskbar icon (tray.rs); the version eframe uses.
+raw-window-handle = "0.6"
 
 [profile.release]
 codegen-units = 1

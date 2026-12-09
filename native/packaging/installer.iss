@@ -38,6 +38,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName=Mythic Guess
 UninstallDisplayIcon={app}\auto-predictions.exe
+; The installer's own icon; relative to this script's folder.
+SetupIconFile=..\assets\app.ico
 OutputDir={#Output}
 OutputBaseFilename=auto-predictions-v{#Version}-x86_64-pc-windows-msvc-setup
 Compression=lzma2

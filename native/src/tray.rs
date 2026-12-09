@@ -4,71 +4,60 @@
 use fastframe_notifications as notifications;
 use fastframe_tray::{Config, Event, MenuItem, Tray};
 
-/// The app's picture: Windows' own crystal ball emoji, read from Segoe UI
-/// Emoji on this PC. The window, the tray and the notifications all show it.
-const LOGO: char = '\u{1F52E}';
+/// The app's picture, a crystal ball with stars (assets/logo.png, 256 px,
+/// made with Recraft V4.1 on Higgsfield). The exe carries the same picture
+/// as assets/app.ico (build.rs). The window, the tray and the notifications
+/// all show it.
+const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
-/// The logo as square, straight-alpha RGBA, `size` on each side. Blank if
-/// this PC has no Segoe UI Emoji.
+/// The logo as square, straight-alpha RGBA, `size` on each side.
 pub fn logo_rgba(size: usize) -> Vec<u8> {
-    crate::theme::system_font("seguiemj.ttf").and_then(|font| draw_glyph(font, LOGO, size)).unwrap_or_else(|| vec![0; size * size * 4])
+    static LOGO: std::sync::OnceLock<(usize, Vec<u8>)> = std::sync::OnceLock::new();
+    let (side, px) = LOGO.get_or_init(|| decode(LOGO_PNG).unwrap_or((1, vec![0; 4])));
+    shrink(px, *side, size)
 }
 
-/// One colour glyph of `font`, as large as fits a `size` square, centred.
-/// Drawn the way egui's epaint draws colour emoji (vello_cpu over the
-/// font's COLR layers; epaint 0.37 `font_face.rs`, `rasterize_color_glyph`).
-fn draw_glyph(font: Vec<u8>, c: char, size: usize) -> Option<Vec<u8>> {
-    use skrifa::MetadataProvider;
-    use vello_cpu::{color, peniko};
-    let id = skrifa::FontRef::new(&font).ok()?.charmap().map(c)?.to_u32();
-    let blob = peniko::FontData::new(peniko::Blob::new(std::sync::Arc::new(font)), 0);
-    // Paints the glyph at `em` with its pen at `at` on a `canvas` square;
-    // returns the premultiplied pixels and the painted box.
-    let paint = |em: f32, at: (f32, f32), canvas: u16| {
-        let mut ctx = vello_cpu::RenderContext::new(canvas, canvas);
-        let mut resources = vello_cpu::Resources::new();
-        ctx.set_paint(color::OpaqueColor::<color::Srgb>::WHITE);
-        ctx.glyph_run(&mut resources, &blob).font_size(em).hint(false).fill_glyphs(std::iter::once(vello_cpu::Glyph { id, x: at.0, y: at.1 }));
-        let mut pixmap = vello_cpu::Pixmap::new(canvas, canvas);
-        ctx.render(&mut pixmap, &mut resources);
-        let px = pixmap.data_as_u8_slice().to_vec();
-        let n = canvas as usize;
-        let (mut lo, mut hi) = ([n, n], [0, 0]);
-        for y in 0..n {
-            for x in 0..n {
-                if px[4 * (y * n + x) + 3] != 0 {
-                    lo = [lo[0].min(x), lo[1].min(y)];
-                    hi = [hi[0].max(x + 1), hi[1].max(y + 1)];
-                }
-            }
-        }
-        (px, lo, hi)
-    };
-    // First at one em, to measure; then again scaled to fill the square.
-    let em = size as f32;
-    let canvas = (3 * size).min(u16::MAX as usize) as u16;
-    let (_, lo, hi) = paint(em, (em, 2.0 * em), canvas);
-    let (w, h) = (hi[0].checked_sub(lo[0])?, hi[1].checked_sub(lo[1])?);
-    if w == 0 || h == 0 {
+/// A square 8-bit RGBA PNG's side and pixels.
+fn decode(png_bytes: &[u8]) -> Option<(usize, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut px = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut px).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.width != info.height {
         return None;
     }
-    let k = size as f32 / w.max(h) as f32;
-    // Put the measured box's centre at the canvas centre.
-    let mid = canvas as f32 / 2.0;
-    let pen = (mid - ((lo[0] + hi[0]) as f32 / 2.0 - em) * k, mid - ((lo[1] + hi[1]) as f32 / 2.0 - 2.0 * em) * k);
-    let (px, ..) = paint(em * k, pen, canvas);
-    // Cut the centred square out, straight alpha.
-    let n = canvas as usize;
-    let off = (n - size) / 2;
+    px.truncate(info.buffer_size());
+    Some((info.width as usize, px))
+}
+
+/// `px` (a `side` square) scaled to a `size` square: each output pixel is
+/// the average of the source pixels it covers, weighted by alpha so the
+/// see-through background does not darken the edges.
+fn shrink(px: &[u8], side: usize, size: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(size * size * 4);
-    for y in 0..size {
-        for x in 0..size {
-            let i = 4 * ((y + off) * n + x + off);
-            let c = egui::Color32::from_rgba_premultiplied(px[i], px[i + 1], px[i + 2], px[i + 3]);
-            out.extend_from_slice(&c.to_srgba_unmultiplied());
+    for oy in 0..size {
+        let (y0, y1) = (oy * side / size, ((oy + 1) * side).div_ceil(size).max(oy * side / size + 1));
+        for ox in 0..size {
+            let (x0, x1) = (ox * side / size, ((ox + 1) * side).div_ceil(size).max(ox * side / size + 1));
+            let mut sum = [0u64; 4];
+            for y in y0..y1.min(side) {
+                for x in x0..x1.min(side) {
+                    let p = &px[4 * (y * side + x)..][..4];
+                    let a = u64::from(p[3]);
+                    sum[0] += u64::from(p[0]) * a;
+                    sum[1] += u64::from(p[1]) * a;
+                    sum[2] += u64::from(p[2]) * a;
+                    sum[3] += a;
+                }
+            }
+            let n = ((y1.min(side) - y0) * (x1.min(side) - x0)) as u64;
+            // A fully clear patch stays clear black.
+            let mean = |c: u64| c.checked_div(sum[3]).unwrap_or(0) as u8;
+            out.extend_from_slice(&[mean(sum[0]), mean(sum[1]), mean(sum[2]), (sum[3] / n) as u8]);
         }
     }
-    Some(out)
+    out
 }
 
 /// The logo as the window's and taskbar's icon, drawn once: the overlay
@@ -78,6 +67,38 @@ pub fn window_icon() -> std::sync::Arc<egui::IconData> {
     static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
     ICON.get_or_init(|| std::sync::Arc::new(egui::IconData { rgba: logo_rgba(SIZE), width: SIZE as u32, height: SIZE as u32 })).clone()
 }
+
+/// The logo on the taskbar. egui hands winit only the title bar's icon
+/// (egui-winit `set_window_icon`, which winit sets as ICON_SMALL in
+/// platform_impl/windows/window.rs); the taskbar shows ICON_BIG, so it was
+/// blank. The same WM_SETICON winit's `set_taskbar_icon` sends.
+#[cfg(windows)]
+pub fn set_taskbar_icon(window: &impl raw_window_handle::HasWindowHandle) {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIcon, SendMessageW, ICON_BIG, WM_SETICON};
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let icon = window_icon();
+    // Windows wants BGRA, and a mask that is the alpha inverted, as winit's
+    // own icons (platform_impl/windows/icon.rs).
+    let mut bgra = icon.rgba.clone();
+    let mut mask = Vec::with_capacity(bgra.len() / 4);
+    for px in bgra.as_chunks_mut::<4>().0 {
+        mask.push(px[3].wrapping_sub(u8::MAX));
+        px.swap(0, 2);
+    }
+    // SAFETY: both buffers hold width × height pixels and outlive the call;
+    // the icon handle is then owned by the window for the process's life.
+    unsafe {
+        let hicon = CreateIcon(std::ptr::null_mut(), icon.width as i32, icon.height as i32, 1, 32, mask.as_ptr(), bgra.as_ptr());
+        if !hicon.is_null() {
+            SendMessageW(handle.hwnd.get() as _, WM_SETICON, ICON_BIG as usize, hicon as isize);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_taskbar_icon(_window: &impl raw_window_handle::HasWindowHandle) {}
 
 /// The logo as a PNG, for the notifications' app icon.
 fn logo_png() -> Vec<u8> {
@@ -155,14 +176,17 @@ mod tests {
 
     #[test]
     fn the_logo_draws() {
-        // It comes from Windows' emoji font; a PC (or build server) without it gets a blank icon.
-        if crate::theme::system_font("seguiemj.ttf").is_none() {
-            return;
-        }
         let icon = window_icon();
         assert_eq!((icon.width, icon.height), (256, 256));
-        // Not the blank fallback: some pixels are opaque.
+        // Not the blank fallback: some pixels are opaque, the corners are clear.
         assert!(icon.rgba.chunks(4).any(|p| p[3] == 255));
+        assert_eq!(icon.rgba[3], 0);
         assert!(logo_png().starts_with(b"\x89PNG"));
+        // The tray's small sizes.
+        for size in [16, 20, 24, 32] {
+            let small = logo_rgba(size);
+            assert_eq!(small.len(), size * size * 4);
+            assert!(small.chunks(4).any(|p| p[3] > 200));
+        }
     }
 }

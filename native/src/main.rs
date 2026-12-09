@@ -180,6 +180,7 @@ fn main() -> eframe::Result {
                 theme::style(&cc.egui_ctx);
                 cc.egui_ctx.all_styles_mut(|s| text.apply_to_visuals(&mut s.visuals));
                 *bridge.ctx.lock().expect("ctx slot") = Some(cc.egui_ctx.clone());
+                tray::set_taskbar_icon(cc);
                 Ok(Box::new(screens::App::new(bridge, start)))
             })
         },

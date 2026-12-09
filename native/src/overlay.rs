@@ -164,6 +164,7 @@ pub fn run() -> eframe::Result {
                 theme::style(&cc.egui_ctx);
                 cc.egui_ctx.all_styles_mut(|s| text.apply_to_visuals(&mut s.visuals));
                 *ctx_slot.lock().expect("ctx slot") = Some(cc.egui_ctx.clone());
+                crate::tray::set_taskbar_icon(cc);
                 Ok(Box::new(Overlay {
                     latest,
                     board: Scoreboard::default(),
