@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.1/auto-predictions-v0.6.1-x86_64-pc-windows-msvc.zip"><b>⬇ Download for Windows</b></a> (free, 4.7 MB)
+  <a href="https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.2/auto-predictions-v0.6.2-x86_64-pc-windows-msvc-setup.exe"><b>⬇ Download for Windows</b></a> (free, 5.2 MB)
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
@@ -45,11 +45,13 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 
 ## Quick start
 
-**1. Download.** [Click here to download the app](https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.1/auto-predictions-v0.6.1-x86_64-pc-windows-msvc.zip). Right-click the `.zip` → **Extract All**, and put the folder somewhere you'll keep, such as `Documents\Mythic Guess`. There's no installer.
-
-**2. Run `auto-predictions.exe`.** Windows will probably stop it the first time. That's expected (see [why](#why-does-windows-say-windows-protected-your-pc)):
+**1. Download and install.** [Click here to download the app](https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.2/auto-predictions-v0.6.2-x86_64-pc-windows-msvc-setup.exe) and open the file. Windows will probably stop it the first time. That's expected (see [why](#why-does-windows-say-windows-protected-your-pc)):
 
 > **Windows protected your PC** → click **More info** → click **Run anyway**
+
+**2. Click Install.** It doesn't ask for admin, and it opens Mythic Guess when it's done. Next time, open it from the Start menu or the desktop.
+
+Prefer no installer? Each [release](https://github.com/MythicDrop/lol-twitch-predictions/releases/latest) also has a `.zip`: extract it anywhere and run `auto-predictions.exe`.
 
 **3. Connect Twitch.** Click **Connect Twitch**. The app shows a short code and opens Twitch in your browser. Sign in as your **streaming** account, enter the code if Twitch asks for it, and click **Authorize**.
 
@@ -109,7 +111,7 @@ Click **More info**, then **Run anyway**.
 If you'd rather check first:
 
 - The source code is all here, and every release is built from it by [GitHub Actions](.github/workflows/release.yml), not on someone's PC.
-- Each release has a `checksums.txt`. In PowerShell, run `Get-FileHash .\auto-predictions-v*.zip` and compare the hash with the one listed for that file.
+- Each release has a `checksums.txt`. In PowerShell, run `Get-FileHash .\auto-predictions-v*-setup.exe` (or the `.zip`) and compare the hash with the one listed for that file.
 
 Some antivirus programs are also wary of new unsigned apps. If yours quarantines it, you can restore it and add an exception, or report the file to your antivirus as a false positive.
 
@@ -152,11 +154,11 @@ Check the main screen: it says why. The usual causes:
 
 ### How do I update?
 
-The app checks once a day and downloads new versions in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. If the new version doesn't start, the app puts the old one back. Keep `auto-predictions-portable.txt` next to the `.exe`: it's what lets that copy update itself.
+The app checks once a day and downloads new versions in the background. It installs only when you click **Restart to update**, and that button waits until no prediction is running. If the new version doesn't start, the app puts the old one back. The `.zip` copy needs `auto-predictions-portable.txt` kept next to the `.exe`: it's what lets that copy update itself.
 
 ### How do I uninstall?
 
-In **Settings → Your data**, click **Remove all my data**, then click it again to confirm. That signs out of Twitch, turns off Start with Windows and deletes the app's settings. Then quit the app (right-click the 🔮 → **Quit**) and delete its folder.
+In **Settings → Your data**, click **Remove all my data**, then click it again to confirm. That signs out of Twitch, turns off Start with Windows and deletes the app's settings. Then quit the app (right-click the 🔮 → **Quit**) and uninstall **Mythic Guess** in Windows **Settings → Apps → Installed apps** (or, for the `.zip` copy, delete its folder).
 
 ## Privacy
 
@@ -206,7 +208,8 @@ native/src/         the window (crate auto-predictions)
   update.rs         daily update check and Restart to update (fastframe-update)
 native/assets/      Twemoji, the icons (see THIRD-PARTY-NOTICES.md)
                     and update-public-key.hex, the key releases are signed with
-native/packaging/   auto-predictions-portable.txt, shipped next to the .exe
+native/packaging/   installer.iss (the Inno Setup program) and the marker files next to the .exe:
+                    auto-predictions-installer.txt (setup) or -portable.txt (.zip)
 ```
 
 **Tests:** `cargo test` in `core/` and in `native/`. The bot tests play through whole games against a fake League client and a fake Twitch: wins, remakes, dodges, crashes, restarts, kills and deaths predictions, skipped games, and API failures.
@@ -223,7 +226,7 @@ The app is `target\release\auto-predictions.exe`.
 
 The Client ID is compiled in, so streamers never have to register a Twitch app. To get one, register an app at <https://dev.twitch.tv/console/apps> with **Client Type: Public** (the redirect URL isn't used; `http://localhost` is fine). Builds without one can still use it: put `"twitchClientId": "..."` in `%APPDATA%\io.github.mythicdrop.autopredictions\settings.json`.
 
-**Releases:** bump `version` in `native/Cargo.toml` and the two download links at the top of this README, commit, then push a matching annotated tag (`git tag -a v0.5.1 -m "Release 0.5.1" && git push origin v0.5.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
+**Releases:** bump `version` in `native/Cargo.toml` and the two download links at the top of this README, commit, then push a matching annotated tag (`git tag -a v0.5.1 -m "Release 0.5.1" && git push origin v0.5.1`). [`.github/workflows/release.yml`](.github/workflows/release.yml) tests, builds, and publishes the setup program and the `.zip` with a `checksums.txt` signed with Ed25519. The app installs only releases signed by the key in `native/assets/update-public-key.hex`. The private key is the `UPDATE_SIGNING_KEY` repository secret and never goes in the repository. If it's lost, existing copies can't update and need one manual download.
 
 On Windows, if linking fails with `LNK1104`, your checkout path is too long. Set `CARGO_TARGET_DIR` to a short folder.
 

@@ -9,6 +9,9 @@
 #       auto-predictions-v<version>-x86_64-pc-windows-msvc/
 #           auto-predictions.exe
 #           auto-predictions-portable.txt   (lets that copy update itself)
+#   auto-predictions-v<version>-x86_64-pc-windows-msvc-setup.exe
+#       the setup program (native/packaging/installer.iss); installs per user
+#       with auto-predictions-installer.txt, and updates installed copies
 #   checksums.txt       sha256sum format
 #   checksums.txt.sig   raw 64-byte Ed25519 signature over checksums.txt
 #   auto-predictions-v<version>.cdx.json   CycloneDX SBOM of the app's crates
@@ -95,7 +98,27 @@ jobs:
           # Explorer can't open (every release up to 0.5.3).
           /c/Windows/System32/tar.exe -a -c -f "$NAME.zip" "$NAME"
           python -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(*z.namelist(), sep=chr(10))" "$NAME.zip"
-          sha256sum "$NAME.zip" > checksums.txt
+
+      # The same files, with the installer marker instead of the portable one.
+      - name: Setup program
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          New-Item -ItemType Directory -Force dist\setup-src\licenses | Out-Null
+          Copy-Item native\target\release\auto-predictions.exe, native\packaging\auto-predictions-installer.txt dist\setup-src\
+          Copy-Item native\assets\fonts\OFL-*.txt dist\setup-src\licenses\
+          & $iscc /Q "/DVersion=$env:VERSION" "/DSource=$PWD\dist\setup-src" "/DOutput=$PWD\dist" native\packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "dist\$env:NAME-setup.exe")) { Write-Error "dist\$env:NAME-setup.exe was not built"; exit 1 }
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum "$NAME.zip" "$NAME-setup.exe" > checksums.txt
           cat checksums.txt
 
       # Every crate built into the exe, for anyone checking a release against
@@ -135,7 +158,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            "dist/$NAME.zip" dist/checksums.txt dist/checksums.txt.sig \
+            "dist/$NAME-setup.exe" "dist/$NAME.zip" dist/checksums.txt dist/checksums.txt.sig \
             "dist/auto-predictions-v$VERSION.cdx.json" \
             --title "Mythic Guess $VERSION" \
             --generate-notes
