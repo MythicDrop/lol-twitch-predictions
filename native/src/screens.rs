@@ -38,6 +38,7 @@ enum Section {
     Pc,
     Twitch,
     Data,
+    Help,
     About,
 }
 
@@ -50,6 +51,7 @@ impl Section {
             Section::Pc => "Startup and updates",
             Section::Twitch => "Twitch",
             Section::Data => "Your data",
+            Section::Help => "Help",
             Section::About => "About",
         }
     }
@@ -63,6 +65,7 @@ impl Section {
             Section::Pc => "💻",
             Section::Twitch => "📺",
             Section::Data => "🗑️",
+            Section::Help => "❓",
             Section::About => "ℹ️",
         }
     }
@@ -86,6 +89,8 @@ pub struct App {
     draft: AppSettings,
     title_edit: String,
     disconnect_armed: bool,
+    /// The Help topic that's open, if any.
+    help_open: Option<usize>,
     remove_armed: bool,
     /// The last kills and deaths counts picked, so switching back keeps them.
     last_n: (u8, u8),
@@ -222,6 +227,7 @@ impl App {
             draft: AppSettings::default(),
             title_edit: String::new(),
             disconnect_armed: false,
+            help_open: None,
             remove_armed: false,
             last_n: BET_DEFAULT_N,
             board: Scoreboard::default(),
@@ -622,7 +628,7 @@ impl App {
             egui::ScrollArea::vertical().id_salt("settings sidebar").auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 24 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    for (group, pages) in [("STREAM", &[Section::Overlay, Section::Prediction, Section::Games][..]), ("APP", &[Section::Pc, Section::Twitch, Section::Data, Section::About][..])] {
+                    for (group, pages) in [("STREAM", &[Section::Overlay, Section::Prediction, Section::Games][..]), ("APP", &[Section::Pc, Section::Twitch, Section::Data, Section::Help, Section::About][..])] {
                         eyebrow(ui, group);
                         ui.add_space(6.0);
                         for &page in pages {
@@ -1398,6 +1404,7 @@ impl App {
             Some(Section::Pc) => self.pc_section(ui),
             Some(Section::Twitch) => self.twitch_section(ui, snap),
             Some(Section::Data) => self.data_section(ui, snap),
+            Some(Section::Help) => self.help_page(ui, look),
             Some(Section::About) => self.about_section(ui),
         }
     }
@@ -1436,6 +1443,7 @@ impl App {
             (Section::Pc, pc),
             (Section::Twitch, twitch),
             (Section::Data, "Remove everything from this PC".to_string()),
+            (Section::Help, "How to use it, and what to do if it doesn't work".to_string()),
             (Section::About, format!("Version {}", env!("CARGO_PKG_VERSION"))),
         ];
         eyebrow(ui, "STREAM");
@@ -2450,6 +2458,109 @@ fn link_group(ui: &mut Ui, id: &str, rows: &[(Section, String)], look: &Look) ->
     p.rect_stroke(group, CornerRadius::same(ROUND), egui::Stroke::new(2.0, look.pill_rim), egui::StrokeKind::Inside);
     picked
 }
+
+/// Help topics: a picture, the question as a user would ask it, and a few
+/// short steps. Words match the buttons in the app.
+const HELP: &[(&str, &str, &[&str])] = &[
+    ("🚀", "How do I start?", &[
+        "Click Connect Twitch and sign in with the account you stream on.",
+        "Open League.",
+        "Queue up. A prediction opens in champ select and pays out when the game ends.",
+    ]),
+    ("📺", "How do I put it on stream?", &[
+        "Click Overlay at the top of the app.",
+        "In OBS, add a Game Capture. Pick Capture specific window, then Prediction overlay.",
+        "Tick Allow Transparency.",
+        "Black box instead? Click the overlay, press G, capture it with Window Capture and add a Chroma Key filter.",
+    ]),
+    ("🛡️", "Windows says it protected my PC", &[
+        "Click More info, then Run anyway.",
+        "Windows shows this for new apps without a paid certificate. It doesn't mean a virus was found.",
+    ]),
+    ("🤔", "Nothing happened in champ select", &[
+        "Look at the main screen: it says why.",
+        "Twitch has to be connected, and your channel needs Channel Points (Affiliate or Partner).",
+        "Check the game mode is on in Settings → Games, and predictions aren't paused.",
+    ]),
+    ("💸", "How do I refund a prediction?", &[
+        "On the main screen, press and hold Hold to refund.",
+        "Everyone gets their points back.",
+    ]),
+    ("🙈", "Nobody voted. Can it refund by itself?", &[
+        "Yes. Settings → Question and answers → turn on Refund if chat is quiet.",
+        "Nothing shows on stream when it does.",
+    ]),
+    ("⏸️", "How do I skip a game or pause?", &[
+        "One game: click Next game, then Skip just the next game.",
+        "Until you're back: press Pause on the main screen.",
+    ]),
+    ("💬", "How do I change the question or the time?", &[
+        "Settings → Question and answers.",
+    ]),
+    ("🎨", "How do I change how the overlay looks?", &[
+        "Settings → Overlay: pick a style, colors, font and icons.",
+    ]),
+    ("🔌", "It says Reconnect", &[
+        "Click Reconnect and approve it on Twitch again.",
+        "Twitch signs the app out if you don't open it for 30 days.",
+    ]),
+];
+
+impl App {
+    /// Help: short topics that open in place, and where to go if still stuck.
+    fn help_page(&mut self, ui: &mut Ui, look: &Look) {
+        const ROW: f32 = 60.0;
+        let _words = theme::words_on(&[look.panel]);
+        for (i, (emoji, question, steps)) in HELP.iter().enumerate() {
+            let open = self.help_open == Some(i);
+            egui::Frame::NONE
+                .fill(look.panel)
+                .stroke(egui::Stroke::new(2.0, look.pill_rim))
+                .corner_radius(CornerRadius::same(18))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *question));
+                    if resp.hovered() {
+                        ui.painter().rect_filled(row, CornerRadius::same(18), theme::lerp_color(look.panel, TEXT, 0.05));
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    crate::emoji::paint_text(ui, emoji, pos2(row.left() + 32.0, row.center().y), 26.0, false);
+                    let p = ui.painter().with_clip_rect(Rect::from_min_max(pos2(row.left() + 60.0, row.top()), pos2(row.right() - 44.0, row.bottom())));
+                    theme::text(&p, pos2(row.left() + 60.0, row.center().y), Align2::LEFT_CENTER, question, bold(M), TEXT);
+                    paint_icon(ui, if open { Icon::Minus } else { Icon::Plus }, pos2(row.right() - 24.0, row.center().y), 18.0, look.dim);
+                    if resp.clicked() {
+                        self.help_open = if open { None } else { Some(i) };
+                    }
+                    if open {
+                        egui::Frame::NONE.inner_margin(egui::Margin { left: 60, right: 20, top: 0, bottom: 16 }).show(ui, |ui| {
+                            for (n, step) in steps.iter().enumerate() {
+                                let text = if steps.len() > 1 { format!("{}. {step}", n + 1) } else { (*step).to_string() };
+                                para(ui, &text, ink_text());
+                                ui.add_space(6.0);
+                            }
+                        });
+                    }
+                });
+            ui.add_space(10.0);
+        }
+        ui.add_space(14.0);
+        label_strong(ui, "Still stuck?");
+        ui.add_space(6.0);
+        para(ui, "Message me on X. Settings → About → Copy details first, and paste them in.", ink_faint());
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            if pill(ui, "Report a bug", Some((Mark::Icon(Icon::ExternalLink), true)), Kind::Primary, true, false).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(BUG_REPORTS));
+            }
+            if pill(ui, "Full guide", Some((Mark::Icon(Icon::ExternalLink), true)), Kind::Quiet, true, false).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(GUIDE));
+            }
+        });
+    }
+}
+
+const GUIDE: &str = "https://github.com/MythicDrop/lol-twitch-predictions#quick-start";
 
 const KO_FI: &str = "https://ko-fi.com/mythicgodx";
 
