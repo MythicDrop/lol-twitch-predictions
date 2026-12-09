@@ -567,6 +567,8 @@ impl App {
             self.settings_wide(ui, body_rect, snap, look);
         } else if self.wide && home {
             self.home_wide(ui, body_rect, snap, look);
+        } else if self.wide && self.page == Page::Home && snap.login.is_none() && !snap.onboarded {
+            self.setup_wide(ui, body_rect, snap, look);
         } else {
             if self.wide {
                 // One column, kept to a readable width in the middle.
@@ -796,20 +798,54 @@ impl App {
         ui.add_space(8.0);
         para(ui, "It opens, locks and pays out by itself.", ink_dim());
         ui.add_space(24.0);
+        // Small enough that Start shows without scrolling: about 400 of the
+        // visible height goes to the words, the steps and Start.
+        let aspect = board::aspect(&self.demo.board());
+        let fit = ((ui.clip_rect().height() - 400.0) * aspect / ui.available_width()).clamp(0.4, 0.78);
+        let rect = card_rect_at(ui, fit, aspect);
+        self.setup_card(ui, rect, snap, look);
+        ui.add_space(16.0);
+        self.setup_steps(ui, snap);
+    }
 
-        // A sample bet that moves like a live one, only while the window
-        // has focus.
+    /// The first screen in a wide window: the sample card on the left, what
+    /// to do on the right, side by side so nothing scrolls.
+    fn setup_wide(&mut self, ui: &mut Ui, body: Rect, snap: &Snapshot, look: &Look) {
+        let col = HOME_W;
+        let gap = 56.0;
+        let aspect = board::aspect(&self.demo.board());
+        let card_w = HOME_W.min((body.height() - 64.0) * aspect).min(body.width() - col - gap - 2.0 * GUTTER).max(200.0);
+        let card_h = card_w / aspect;
+        let x0 = body.center().x - (card_w + gap + col) / 2.0;
+        let top = body.top() + ((body.height() - card_h) / 2.0).max(16.0);
+        let card = Rect::from_min_size(pos2(x0, top), vec2(card_w, card_h));
+        self.setup_card(ui, card, snap, look);
+        let right = Rect::from_min_max(pos2(card.right() + gap, top), pos2(card.right() + gap + col, body.bottom()));
+        ui.scope_builder(UiBuilder::new().max_rect(right), |ui| {
+            ui.set_width(col);
+            heading(ui, "Let chat predict every game.");
+            ui.add_space(8.0);
+            para(ui, "It opens, locks and pays out by itself.", ink_dim());
+            ui.add_space(32.0);
+            self.setup_steps(ui, snap);
+        });
+    }
+
+    /// A sample bet that moves like a live one, only while the window has
+    /// focus.
+    fn setup_card(&mut self, ui: &mut Ui, rect: Rect, snap: &Snapshot, look: &Look) {
         let t = ui.input(|i| i.time);
         if ui.input(|i| i.viewport().focused.unwrap_or(true)) {
             ui.ctx().request_repaint_after(self.demo.advance(t));
         }
         let b = self.demo.board();
-        let rect = card_rect(ui, 0.78, &b);
         self.sample.show(ui, rect, &b, &look.in_window(), &snap.settings.icons);
-        ui.add_space(16.0);
+    }
 
+    /// Connect Twitch, Open League, then Start.
+    fn setup_steps(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let tw = &snap.twitch;
-        let sub = if tw.connected { format!("Signed in as {}", tw.login) } else { "For Affiliates and Partners".into() };
+        let sub = if tw.connected { format!("Signed in as {}", tw.login) } else { "The channel you stream on".into() };
         let row = step_row(ui, Mark::Icon(Icon::Twitch), "Connect Twitch", &sub);
         if tw.connected {
             done_mark(ui, row, "Connected", true);
@@ -2369,12 +2405,6 @@ fn paint_icon(ui: &Ui, icon: Icon, center: egui::Pos2, size: f32, tint: Color32)
     icon.image(tint, size).paint_at(ui, Rect::from_center_size(center, Vec2::splat(size)));
 }
 
-/// The scoreboard's place for `b`: `scale` of the full width, at the card's
-/// shape for that state.
-fn card_rect(ui: &mut Ui, scale: f32, b: &Board) -> Rect {
-    card_rect_at(ui, scale, board::aspect(b))
-}
-
 /// A row for a card `scale` of the column wide, `aspect` wide over tall.
 fn card_rect_at(ui: &mut Ui, scale: f32, aspect: f32) -> Rect {
     let w = ui.available_width() * scale;
@@ -2479,7 +2509,7 @@ const HELP: &[(&str, &str, &[&str])] = &[
     ]),
     ("🤔", "Nothing happened in champ select", &[
         "Look at the main screen: it says why.",
-        "Twitch has to be connected, and your channel needs Channel Points (Affiliate or Partner).",
+        "Twitch has to be connected, and your channel needs Channel Points turned on.",
         "Check the game mode is on in Settings → Games, and predictions aren't paused.",
     ]),
     ("💸", "How do I refund a prediction?", &[

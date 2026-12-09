@@ -40,7 +40,7 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 ## What you need
 
 - Windows 10 or 11
-- A Twitch channel with **Channel Points** (Affiliates and Partners have them)
+- A Twitch channel with **Channel Points** turned on
 - The League of Legends client
 
 ## Quick start
@@ -121,7 +121,7 @@ It doesn't touch the game itself: it never reads game memory or injects anything
 
 ### Do I need to be an Affiliate or Partner?
 
-Yes. Twitch only gives Channel Points and predictions to Affiliates and Partners.
+No. Your channel needs Channel Points turned on. If you can start a prediction on your channel yourself, you're set.
 
 ### Does it cost anything?
 
@@ -147,7 +147,7 @@ If you don't open the app for 30 days, Twitch signs it out. That's a Twitch rule
 
 Check the main screen: it says why. The usual causes:
 
-- Twitch isn't connected, or the Twitch account isn't an Affiliate or Partner.
+- Twitch isn't connected, or the channel doesn't have Channel Points turned on.
 - Predictions are paused, or you skipped this game.
 - That game mode is off in **Settings → Games**.
 - You already had a prediction running on your channel.
