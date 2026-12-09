@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.2/auto-predictions-v0.6.2-x86_64-pc-windows-msvc-setup.exe"><b>⬇ Download for Windows</b></a> (free, 5.2 MB)
+  <a href="https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.3/auto-predictions-v0.6.3-x86_64-pc-windows-msvc-setup.exe"><b>⬇ Download for Windows</b></a> (free, 5.2 MB)
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick start</a>
   &nbsp;·&nbsp;
@@ -45,7 +45,7 @@ That's the whole job. No mods clicking buttons, no forgetting to close a predict
 
 ## Quick start
 
-**1. Download and install.** [Click here to download the app](https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.2/auto-predictions-v0.6.2-x86_64-pc-windows-msvc-setup.exe) and open the file. Windows will probably stop it the first time. That's expected (see [why](#why-does-windows-say-windows-protected-your-pc)):
+**1. Download and install.** [Click here to download the app](https://github.com/MythicDrop/lol-twitch-predictions/releases/download/v0.6.3/auto-predictions-v0.6.3-x86_64-pc-windows-msvc-setup.exe) and open the file. Windows will probably stop it the first time. That's expected (see [why](#why-does-windows-say-windows-protected-your-pc)):
 
 > **Windows protected your PC** → click **More info** → click **Run anyway**
 
