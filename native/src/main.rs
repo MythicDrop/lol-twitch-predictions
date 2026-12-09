@@ -8,6 +8,7 @@ mod board;
 #[cfg(test)]
 mod concepts;
 mod emoji;
+mod overlay;
 mod screens;
 mod theme;
 mod tray;
@@ -76,6 +77,11 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     app::yield_to_the_game();
+    // The stream overlay's own process (overlay.rs): only its window, and
+    // none of the one-copy check, the bot or the updater.
+    if std::env::args().skip(1).any(|a| a == overlay::FLAG) {
+        return overlay::run();
+    }
 
     // Two copies would open two predictions per game: a second launch only
     // brings the first window forward.
@@ -155,11 +161,9 @@ fn main() -> eframe::Result {
                 .with_inner_size(screens::START_SIZE)
                 .with_min_inner_size(screens::MIN_SIZE)
                 .with_decorations(!fastframe_titlebar::enabled())
-                // eframe's OpenGL picks one pixel format for every window, with
-                // an alpha channel only when the main window asks for one
-                // (glow_integration.rs, `with_transparency`). Without it the
-                // stream overlay draws black where it should be see-through.
-                // The main window still paints its own background everywhere.
+                // Kept from when the stream overlay was a second window of
+                // this process (it is its own process now, overlay.rs): the
+                // main window paints its own background everywhere.
                 .with_transparent(true),
             ..Default::default()
         },

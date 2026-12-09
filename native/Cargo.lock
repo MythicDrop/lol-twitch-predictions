@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "auto-predictions"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "auto-predictions-core",
  "eframe",
@@ -419,6 +419,8 @@ dependencies = [
  "fastframe-update",
  "png 0.18.1",
  "reqwest",
+ "serde",
+ "serde_json",
  "skrifa",
  "tokio",
  "vello_cpu",

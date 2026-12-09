@@ -1,6 +1,6 @@
 [package]
 name = "auto-predictions"
-version = "0.6.3"
+version = "0.6.4"
 description = "Automatic Twitch Channel Points predictions for League of Legends streams"
 license-file = "../LICENSE"
 edition = "2024"
@@ -29,6 +29,10 @@ fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 fastframe-notifications = { git = "https://github.com/crmne/fastframe", tag = "v0.18.0" }
 # Encodes the notifications' logo; the version fastframe-notifications uses.
 png = "0.18"
+# The overlay card, sent to the overlay process as JSON lines; the versions
+# core uses.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 # Draws the app icon from Windows' own emoji font, the way egui draws colour
 # emoji; the versions and features egui's epaint already uses.
 skrifa = { version = "0.44.0", default-features = false, features = ["std"] }

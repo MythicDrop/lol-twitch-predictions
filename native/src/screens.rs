@@ -133,12 +133,8 @@ pub struct App {
     overlay: bool,
     /// The overlay guide was put away ("Got it") until the overlay next opens.
     overlay_guide_done: bool,
-    overlay_board: Scoreboard,
-    /// The overlay's card coming and going, when it hides during the game.
-    overlay_presence: board::Presence,
-    /// The shape the overlay window was last sized for.
-    overlay_shape: Option<theme::CardShape>,
-    chroma: bool,
+    /// The overlay's own process, while the overlay is on.
+    overlay_host: Option<crate::overlay::Host>,
     /// Answer labels being typed in Settings.
     label_edit: [String; 2],
     /// A custom colour changed while its picker is open: saved a moment
@@ -252,10 +248,7 @@ impl App {
             notice_id: 0,
             overlay: false,
             overlay_guide_done: false,
-            overlay_board: Scoreboard::default(),
-            overlay_presence: board::Presence::default(),
-            overlay_shape: None,
-            chroma: false,
+            overlay_host: None,
             label_edit: [String::new(), String::new()],
             colors_changed: None,
             icon_edit: Default::default(),
@@ -397,11 +390,6 @@ impl App {
         Look::of(if self.page == Page::Settings { &self.draft.colors } else { &snap.settings.colors })
     }
 
-    /// The icons: the ones being picked while Settings is open.
-    fn icons(&self, snap: &Snapshot) -> Icons {
-        if self.page == Page::Settings { self.draft.icons.clone() } else { snap.settings.icons.clone() }
-    }
-
     fn set_paused(&self, snap: &Snapshot, paused: bool) {
         self.bridge.send(Action::SaveSettings(Box::new(AppSettings { paused, ..snap.settings.clone() })));
     }
@@ -504,6 +492,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         self.notify_change();
+        self.overlay_window(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -524,7 +513,6 @@ impl eframe::App for App {
         let look = self.look(&snap);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(look.page[0])).show(ui, |ui| self.window(ui, &snap, &look));
         self.paint_toast(&ctx);
-        self.overlay_window(&ctx, &snap, &look);
     }
 }
 
@@ -2205,84 +2193,57 @@ impl App {
         ctx.request_repaint_after(Duration::from_secs_f64(until - t));
     }
 
-    /// The stream overlay: its own window to capture in OBS. G switches a
-    /// green background on for chroma key.
-    fn overlay_window(&mut self, ctx: &egui::Context, snap: &Snapshot, look: &Look) {
+    /// The stream overlay: its own window, in its own process (overlay.rs),
+    /// to capture in OBS. Fed from `logic`, so it keeps up while this
+    /// window is hidden in the tray.
+    fn overlay_window(&mut self, ctx: &egui::Context) {
+        if self.overlay_host.as_ref().is_some_and(crate::overlay::Host::closed) {
+            // Its window was closed.
+            self.overlay = false;
+        }
         if !self.overlay {
             self.overlay_sample = false;
-            self.overlay_shape = None;
+            self.overlay_host = None;
             return;
         }
-        // Its size at 100%, in its shape; resized when the shape changes.
-        let natural = board::natural_size(look.shape);
-        let reshape = self.overlay_shape.is_some_and(|was| was != look.shape);
-        self.overlay_shape = Some(look.shape);
-        let real = overlay_board_of(snap);
+        let Some(snap) = self.snap.clone() else { return };
+        let real = overlay_board_of(&snap);
         if real.as_ref().is_some_and(|b| b.phase != Phase::Idle) {
             self.overlay_sample = false;
         }
-        let b = if self.overlay_sample {
+        let board = if self.overlay_sample {
             let t = ctx.input(|i| i.time);
             ctx.request_repaint_after(self.demo.advance(t));
             Some(self.demo.board())
         } else {
             real
         };
-        let icons = self.icons(snap);
-        let (hide, hold) = (self.draft.overlay_hide, f64::from(self.draft.overlay_hold_secs));
-        let (board, presence, chroma, open) = (&mut self.overlay_board, &mut self.overlay_presence, &mut self.chroma, &mut self.overlay);
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("prediction-overlay"),
-            egui::ViewportBuilder::default()
-                .with_title("Prediction overlay")
-                .with_icon(crate::tray::window_icon())
-                // See-through around the card, for OBS's Game Capture with
-                // Allow Transparency.
-                .with_transparent(true)
-                .with_inner_size(natural)
-                .with_min_inner_size([160.0, 60.0]),
-            |ui, _class| {
-                if reshape {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(natural));
+        if board.as_ref().is_some_and(|b| matches!(b.phase, Phase::Open { .. })) {
+            // The countdown.
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        // The colours and icons being picked while Settings is open.
+        let picked = if self.page == Page::Settings { &self.draft } else { &snap.settings };
+        let feed = crate::overlay::Feed {
+            board,
+            colors: picked.colors,
+            icons: picked.icons.clone(),
+            hide: self.draft.overlay_hide,
+            hold_secs: self.draft.overlay_hold_secs,
+        };
+        if self.overlay_host.is_none() {
+            match crate::overlay::Host::start(self.bridge.ctx.clone()) {
+                Ok(host) => self.overlay_host = Some(host),
+                Err(e) => {
+                    core_bot::log!("[overlay] could not start: {e}");
+                    self.overlay = false;
+                    return;
                 }
-                if ui.input(|i| i.viewport().close_requested()) {
-                    *open = false;
-                }
-                if ui.input(|i| i.key_pressed(Key::G)) {
-                    *chroma = !*chroma;
-                }
-                if b.as_ref().is_some_and(|b| matches!(b.phase, Phase::Open { .. })) {
-                    ui.ctx().request_repaint_after(Duration::from_secs(1));
-                }
-                let fill = if *chroma { Color32::from_rgb(0, 255, 0) } else { Color32::TRANSPARENT };
-                egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
-                    // Nothing for chat to bet on: nothing on stream. While the
-                    // window is the one selected (just opened, or clicked), a
-                    // note says why it's empty; it goes when you click away.
-                    if b.is_none() && ui.input(|i| i.viewport().focused.unwrap_or(false)) {
-                        let r = ui.max_rect().shrink(6.0);
-                        ui.painter().rect_filled(r, CornerRadius::same(12), Color32::from_black_alpha(215));
-                        let note = "Prediction overlay\nEmpty until a prediction opens. Add this window to OBS; this note hides when you click away.";
-                        let galley = ui.painter().layout(note.into(), body(13.0), TEXT, r.width() - 20.0);
-                        let at = r.center() - galley.size() / 2.0;
-                        ui.painter().galley(at, galley, TEXT);
-                    }
-                    if let Some(b) = &b {
-                        let rect = ui.max_rect();
-                        // Hidden during the game, if the streamer wants: still
-                        // drawn, unseen, so the result's wipe plays on its return.
-                        let now = ui.input(|i| i.time);
-                        let reveal = presence.update(&b.phase, now, hide, hold);
-                        if reveal.moving() {
-                            ui.ctx().request_repaint();
-                        } else if let Some(next) = reveal.next {
-                            ui.ctx().request_repaint_after(Duration::from_secs_f64(next));
-                        }
-                        board.show_coming(ui, rect, b, look, &icons, Some(reveal));
-                    }
-                });
-            },
-        );
+            }
+        }
+        if let Some(host) = &mut self.overlay_host {
+            host.send(feed);
+        }
     }
 }
 

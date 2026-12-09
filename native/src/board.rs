@@ -27,7 +27,7 @@ use egui::{
     Align2, Color32, ColorImage, CornerRadius, Mesh, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Side {
     pub label: String,
     pub users: u64,
@@ -35,14 +35,14 @@ pub struct Side {
 }
 
 /// What chat bets on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Win,
     Kills,
     Deaths,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Phase {
     /// No prediction: the card says why in its pill.
     Idle,
@@ -56,7 +56,7 @@ pub enum Phase {
 }
 
 /// Everything the card shows.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Board {
     /// The question chat is voting on, written across the top.
     pub title: Option<String>,
